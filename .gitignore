@@ -152,10 +152,4 @@ trace.txt
 *.prof
 prof/
 *.gz
-
-# Azure tests
-__blobstorage__/
-
-# anemoi-datasets docs/build_trees.py inputs, tracked despite *.json
-!docs/using/code/*.json
-!docs/using/yaml/*.json
+report_output/report.html

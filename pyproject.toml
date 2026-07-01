@@ -86,7 +86,7 @@ disable_error_code = [ "import-untyped" ]
 strict = false
 
 [tool.pytest]
-ini_options.addopts = "-n logical --maxprocesses=16"
+ini_options.pythonpath = [ "tests" ]
 
 [tool.pydocstringformatter]
 write = true

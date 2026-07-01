@@ -18,7 +18,7 @@ from anemoi.transform import FieldList
 
 @pytest.fixture
 def fieldlist():
-    return ekd.from_source("sample", "test.grib").to_fieldlist()
+    return FieldList.from_source("sample", "test.grib")
 
 
 @pytest.fixture()
@@ -28,12 +28,12 @@ def field(fieldlist):
 
 @pytest.fixture()
 def field_step_6():
-    return ekd.from_source("sample", "pl.grib").to_fieldlist().sel(**{"time.step": datetime.timedelta(hours=6)})[0]
+    return FieldList.from_source("sample", "pl.grib").sel(**{"time.step": datetime.timedelta(hours=6)})[0]
 
 
 def test_new_fieldlist_from_list(fieldlist):
     fields = list(fieldlist)
-    result = new_fieldlist_from_list(fields)
+    result = FieldList.from_fields(fields)
     assert isinstance(result, FieldList)
     assert len(result) == len(fields)
     # ensure using the same objects (not copies)
@@ -41,7 +41,7 @@ def test_new_fieldlist_from_list(fieldlist):
 
 
 def test_new_empty_fieldlist():
-    result = new_empty_fieldlist()
+    result = FieldList()
     assert isinstance(result, FieldList)
     assert len(result) == 0
 
@@ -49,7 +49,7 @@ def test_new_empty_fieldlist():
 def test_new_field_from_numpy_data_only(field):
     array = field.to_numpy() + 1
 
-    result = new_field_from_numpy(array, template=field)
+    result = Field.from_numpy(array, template=field)
     assert isinstance(result, Field)
 
     assert result.shape == field.shape
@@ -59,7 +59,7 @@ def test_new_field_from_numpy_data_only(field):
 def test_new_field_from_numpy_update_param(field):
     array = field.to_numpy() + 1
 
-    result = new_field_from_numpy(array, template=field, param="foo")
+    result = Field.from_numpy(array, template=field, param="foo")
     assert isinstance(result, Field)
 
     assert result.parameter.variable() != field.parameter.variable()
@@ -72,7 +72,7 @@ def test_new_field_from_numpy_update_param(field):
 def test_new_field_from_numpy_update_number(field):
     array = field.to_numpy() + 1
 
-    result = new_field_from_numpy(array, template=field, number=99)
+    result = Field.from_numpy(array, template=field, number=99)
     assert isinstance(result, Field)
 
     assert field.ensemble.member() != result.ensemble.member()
@@ -86,7 +86,7 @@ def test_new_field_from_numpy_update_number(field):
 def test_new_field_from_numpy_update_levelist(field):
     array = field.to_numpy() + 1
 
-    result = new_field_from_numpy(array, template=field, levelist=99)
+    result = Field.from_numpy(array, template=field, levelist=99)
     assert isinstance(result, Field)
 
     assert field.vertical.level() == 0
@@ -103,7 +103,7 @@ def test_new_field_with_valid_datetime(field_step_6):
     new_valid_datetime = field.time.valid_datetime() - field.time.step()
     assert new_valid_datetime == field.time.base_datetime()
 
-    result = new_field_with_valid_datetime(field, new_valid_datetime)
+    result = Field.with_valid_datetime(field, new_valid_datetime)
     assert isinstance(result, Field)
 
     # check valid_datetime and step are updated (step set to 0) - base datetime unchanged
@@ -121,7 +121,7 @@ def test_new_field_with_valid_datetime(field_step_6):
 def test_new_field_with_metadata_update_param(field):
     # new_field_with_metadata works similarly to new_field_from_numpy except
     # it does not allow for updating the data
-    result = new_field_with_metadata(field, param="foo")
+    result = Field.with_new_metadata(field, param="foo")
     assert isinstance(result, Field)
 
     # check param updated
@@ -136,7 +136,7 @@ def test_new_field_with_metadata_update_param(field):
 def test_new_field_with_metadata_update_param_and_levelist(field):
     # new_field_with_metadata works similarly to new_field_from_numpy except
     # it does not allow for updating the data
-    result = new_field_with_metadata(field, param="foo", levelist=99)
+    result = Field.with_new_metadata(field, param="foo", levelist=99)
     assert isinstance(result, Field)
 
     # check param and level updated
@@ -155,7 +155,7 @@ def test_new_field_from_latitudes_longitudes(field):
     new_lat = lat + 12
     new_lon = lon - 34
 
-    result = new_field_from_latitudes_longitudes(field, new_lat, new_lon)
+    result = Field.from_latitudes_longitudes(field, new_lat, new_lon)
     assert isinstance(result, Field)
 
     # check grid points updated

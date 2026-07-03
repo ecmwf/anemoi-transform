@@ -61,7 +61,7 @@ def as_griddata(grid: str | Field | dict[str, Any] | None) -> dict[str, Any] | N
         return None
 
     if isinstance(grid, Field):
-        lat, lon = grid.geography.latlons()
+        lat, lon = grid.geography.latlons(flatten=True)
         return dict(latitudes=lat, longitudes=lon)
 
     if isinstance(grid, dict) and "latitudes" in grid and "longitudes" in grid:

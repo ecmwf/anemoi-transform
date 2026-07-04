@@ -12,7 +12,44 @@ import re
 from anemoi.transform import Field
 from anemoi.transform.filter import SingleFieldFilter
 from anemoi.transform.filters.fields import filter_registry
-from anemoi.transform.metadata import get_metadata
+
+# Mapping from old metadata keys to component-based accessor paths
+_KEY_MAPPING = {
+    "param": "parameter.variable",
+    "levelist": "vertical.level",
+    "levtype": "vertical.level_type",
+    "step": "time.step",
+    "valid_datetime": "time.valid_datetime",
+    "number": "ensemble.member",
+}
+
+
+# Renaming these keys renames the field itself: the new value is attached as
+# the field's name (the ``labels.name`` label, see ``anemoi.transform.naming``)
+# rather than overwriting the underlying metadata.
+_NAME_KEYS = ("name", "param")
+
+
+def _apply_rename(field: Field, what: str, value: str) -> Field:
+    if what in _NAME_KEYS:
+        return Field.with_name(field, value)
+    return Field.with_new_metadata(template=field, **{what: value})
+
+
+def _get_metadata(field, key):
+    """Get metadata value by key, trying original metadata keys first, then component API."""
+    try:
+        return field.metadata(key)
+    except (KeyError, TypeError):
+        pass
+
+    # Try the mapped component key
+    mapped = _KEY_MAPPING.get(key)
+    if mapped is not None:
+        try:
+            return field.get(mapped)
+        except (KeyError, TypeError) as e:
+            raise KeyError(f"Cannot get metadata for key '{key}'") from e
 
 
 class FormatRename:
@@ -34,8 +71,7 @@ class FormatRename:
         values = [get_metadata(field, b) for b in self.bits]
 
         kwargs = dict(zip(self.format_keys, values))
-        kwargs = {self.what: self.format.format(**kwargs)}
-        return Field.with_new_metadata(template=field, **kwargs)
+        return _apply_rename(field, self.what, self.format.format(**kwargs))
 
 
 class DictRename:
@@ -51,9 +87,7 @@ class DictRename:
         if md not in self.renaming:
             return field
 
-        kwargs = {self.what: self.renaming[md]}
-
-        return Field.with_new_metadata(template=field, **kwargs)
+        return _apply_rename(field, self.what, self.renaming[md])
 
 
 @filter_registry.register("rename_fields")

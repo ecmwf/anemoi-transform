@@ -121,4 +121,6 @@ class FractionOfSnowCover(MatchingFieldsFilter):
         """
         fscov = compute_fraction_of_snow_cover(snow_depth.to_numpy(), snow_density.to_numpy())
 
-        yield self.new_field_from_numpy(fscov, template=snow_depth, param=self.fraction_of_snow_cover, units="Fraction")
+        yield self.new_field_from_numpy(
+            snow_cover, template=snow_depth, **{"parameter.variable": self.snow_cover, "parameter.units": "Fraction"}
+        )

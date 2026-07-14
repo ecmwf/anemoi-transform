@@ -43,7 +43,7 @@ class LnspToSp(SingleFieldFilter):
         Field
             The surface pressure.
         """
-        new_metadata = {"param": self.surface_pressure, "units": "Pa"}
+        new_metadata = {"parameter.variable": self.surface_pressure}
         field = self.new_field_from_numpy(
             np.exp(log_of_surface_pressure.to_numpy()), template=log_of_surface_pressure, **new_metadata
         )
@@ -62,8 +62,8 @@ class LnspToSp(SingleFieldFilter):
         Field
             The natural log of surface pressure.
         """
-        orig_metadata = {"param": self.log_of_surface_pressure, "units": "Numeric"}
-        field = self.new_field_from_numpy(
+        orig_metadata = {"parameter.variable": self.log_of_surface_pressure}
+        return self.new_field_from_numpy(
             np.log(surface_pressure.to_numpy()), template=surface_pressure, **orig_metadata
         )
         # Set the whole vertical component: vertical.* keys cannot be set on a field without one.

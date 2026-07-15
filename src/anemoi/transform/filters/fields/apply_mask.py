@@ -208,17 +208,15 @@ class MaskVariable(Filter):
         Field
             Transformed field.
         """
-        metadata = {}
-        # copy: `to_numpy` can return a view, and masking in place would edit the source field
-        values = field.to_numpy(flatten=True).copy()
-        values[self._compute_mask(values) if self.self_mask else self.mask] = np.nan
+        values = field.to_numpy(flatten=True)
+        values[self.mask] = np.nan
 
         if self.rename is not None:
             param = field.parameter.variable()
             name = f"{param}_{self.rename}"
-            metadata["parameter.variable"] = name
+            return Field.from_numpy(values, template=field, parameter={"variable": name})
 
-        return Field.from_numpy(values, template=field, **metadata)
+        return Field.from_numpy(values, template=field)
 
     def _separate_mask_and_fields(self, fields: FieldList) -> tuple[np.ndarray, FieldList]:
         if self.mask_param is None:

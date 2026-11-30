@@ -161,26 +161,45 @@ class VariableFromField(ComponentVariable):
             If the field has a time window whose statistical process
             cannot be established.
         """
-        field = self.field
+        from anemoi.transform.grib import grib_key
+        from anemoi.transform.grib import raw_key
+        from anemoi.transform.metadata import is_computed_forcing
 
-        startStep = field.get("metadata.startStep", default=None)
+        field = self.field
+        # Computed forcings carry the GRIB metadata of their template, not their own
+        computed = is_computed_forcing(field)
+
+        # A modified field (``set()``) masks the single GRIB keys: its time processing is
+        # then the ``proc`` component when one was set (e.g. by the accumulate source,
+        # from a GRIB template whose own step keys are stale), else the GRIB message's.
+        masked = field.get("metadata.startStep", default=None) is None
+        method = field.get("proc.time_method", default=None)
+        use_proc = masked and method is not None and str(method) != "instant"
+
+        startStep = None if use_proc else raw_key(field, "startStep", "time")
         if startStep is not None:
             startStep = as_timedelta(startStep)
 
-        endStep = field.get("metadata.endStep", default=None)
+        endStep = None if use_proc else raw_key(field, "endStep", "time")
         if endStep is not None:
             endStep = as_timedelta(endStep)
 
-        stepTypeForConversion = field.get("metadata.stepTypeForConversion", default=None)
-        typeOfStatisticalProcessing = field.get("metadata.typeOfStatisticalProcessing", default=None)
-        timeRangeIndicator = field.get("metadata.timeRangeIndicator", default=None)
+        if use_proc:
+            # The GRIB keys are the template's, not this field's
+            stepTypeForConversion = stepType = typeOfStatisticalProcessing = timeRangeIndicator = None
+        else:
+            # Keys outside the metadata collections, which filters mask (e.g. a rename after an accumulate)
+            stepTypeForConversion = grib_key(field, "stepTypeForConversion")
+            stepType = raw_key(field, "stepType", "time")
+            typeOfStatisticalProcessing = grib_key(field, "typeOfStatisticalProcessing")
+            timeRangeIndicator = grib_key(field, "timeRangeIndicator")
 
         # GRIB1 precipitation accumulations are not correctly encoded
-        if startStep == endStep and stepTypeForConversion == "accum":
+        if startStep is not None and startStep == endStep and stepTypeForConversion == "accum":
             # in such case of incorrect encoding, P1 refers to endStep and P2 to startStep.
             # Note that this is, on purpose, the opposite of the usual convention.
-            endStep = as_timedelta(field.metadata("P1"))
-            startStep = as_timedelta(field.metadata("P2"))
+            endStep = as_timedelta(grib_key(field, "P1"))
+            startStep = as_timedelta(grib_key(field, "P2"))
 
         if startStep is None and endStep is None:
             # In-memory fields (e.g. from the accumulate source) do not carry
@@ -197,7 +216,7 @@ class VariableFromField(ComponentVariable):
         if startStep is not None and endStep is not None:
             assert endStep >= startStep, (startStep, endStep, self._mars)
 
-        if startStep == endStep:
+        if startStep == endStep or computed:
             return self._component("time.statistical_process"), None, None
 
         process = _TYPE_OF_STATISTICAL_PROCESSING.get(typeOfStatisticalProcessing)
@@ -205,6 +224,8 @@ class VariableFromField(ComponentVariable):
             process = _TIME_RANGE_INDICATOR.get(timeRangeIndicator)
         if process is None:
             process = _STEP_TYPE_FOR_CONVERSION.get(stepTypeForConversion)
+        if process is None:
+            process = _STEP_TYPE_FOR_CONVERSION.get(stepType)
         if process is None:
             param = self._mars.get("param", self.param)
             process = _PROCESS_PATCHES.get(param)
@@ -284,7 +305,13 @@ class VariableFromField(ComponentVariable):
             if value is not None:
                 keys[grib_key] = value
         if "levtype" in keys:
-            keys["levtype"] = LEVEL_TYPE_MAPPING.get(keys["levtype"], keys["levtype"])
+            levtype = LEVEL_TYPE_MAPPING.get(keys["levtype"])
+            if levtype is None:
+                # No MARS equivalent (e.g. ``snow``): treat the level type as unset
+                # rather than reporting an earthkit-data name as a MARS ``levtype``.
+                del keys["levtype"]
+            else:
+                keys["levtype"] = levtype
         return keys
 
     def as_dict(self) -> dict[str, Any]:
@@ -308,14 +335,17 @@ class VariableFromField(ComponentVariable):
         result: dict[str, Any] = {"schema": SCHEMA}
 
         parameter: dict[str, Any] = {"variable": self.param}
-        # Prefer the raw GRIB units string (as the legacy collection did) and
-        # normalise the WMO fraction/percent spellings; wrapped fields mask
-        # metadata.units, so fall back to the richer parameter.units component.
-        units = self.field.get("metadata.units", default=None)
-        if units is None:
-            pint_units = self._component("parameter.units")
-            if pint_units is not None:
-                units = str(pint_units)
+        from anemoi.transform.grib import raw_key
+        from anemoi.transform.metadata import is_computed_forcing
+
+        # The units as the source wrote them (the GRIB key, or the ``labels.units``
+        # label that a filter or the xarray source sets), unless missing or stale
+        # (e.g. computed forcings, or a filter that changed the units).
+        units = self.field.get("labels.units", default=None) or raw_key(self.field, "units", "parameter")
+        pint_units = self._component("parameter.units")
+        if pint_units is not None and (units is None or pint_units != units):
+            units = str(pint_units)
+        # normalise the WMO fraction/percent spellings
         units = BUILD_UNIT_ALIASES.get(units, units)
         if units is not None:
             parameter["units"] = units
@@ -337,10 +367,11 @@ class VariableFromField(ComponentVariable):
             result["period"] = (start, end)
 
         grib = {}
-        for key in ("paramId", "shortName"):
-            value = self.field.get(f"metadata.{key}", default=None)
-            if value is not None:
-                grib[key] = value
+        if not is_computed_forcing(self.field):
+            for key in ("paramId", "shortName"):
+                value = raw_key(self.field, key, "parameter")
+                if value is not None:
+                    grib[key] = value
         if grib:
             result["grib"] = grib
 

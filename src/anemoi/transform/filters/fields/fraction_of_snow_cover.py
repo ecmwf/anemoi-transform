@@ -106,7 +106,7 @@ class FractionOfSnowCover(MatchingFieldsFilter):
         super().__init__()
 
     def forward_transform(self, snow_depth: Field, snow_density: Field) -> Iterator[Field]:
-        """Convert snow depth and snow density to snow cover.
+        """Convert snow depth and snow density to fraction of snow cover.
 
         Parameters
         ----------
@@ -122,14 +122,14 @@ class FractionOfSnowCover(MatchingFieldsFilter):
         """
         snow_depth.check_units("m of water equivalent")
         snow_density.check_units("kg m**-3")
-        snow_cover = compute_snow_cover(snow_depth.to_numpy(), snow_density.to_numpy())
+        fscov = compute_fraction_of_snow_cover(snow_depth.to_numpy(), snow_density.to_numpy())
 
         yield Field.from_numpy(
-            snow_cover,
+            fscov,
             template=snow_depth,
-            name=self.snow_cover,
+            name=self.fraction_of_snow_cover,
             parameter={
-                "variable": self.snow_cover,
+                "variable": self.fraction_of_snow_cover,
                 "units": "Fraction",
             },
         )
@@ -137,10 +137,10 @@ class FractionOfSnowCover(MatchingFieldsFilter):
     def patch_data_request(self, data_request: dict[str, Any]) -> dict[str, Any]:
         """Make sure snow depth and snow density are both requested.
 
-        Snow cover is not archived; it is computed by this filter. Because it
+        Fraction of snow cover is not archived; it is computed by this filter. Because it
         is created from a snow depth template, its stored MARS metadata requests
         snow depth (``param: sd``). The request is therefore patched when it
-        contains either snow cover or snow depth: snow cover is removed and snow
+        contains either fraction of snow cover or snow depth: fraction of snow cover is removed and snow
         depth and snow density are added if not already present.
 
         Parameters
@@ -158,10 +158,10 @@ class FractionOfSnowCover(MatchingFieldsFilter):
             return data_request
 
         params = [param] if isinstance(param, str) else list(param)
-        if self.snow_cover not in params and self.snow_depth not in params:
+        if self.fraction_of_snow_cover not in params and self.snow_depth not in params:
             return data_request
 
-        params = [p for p in params if p != self.snow_cover]
+        params = [p for p in params if p != self.fraction_of_snow_cover]
         for p in (self.snow_depth, self.snow_density):
             if p not in params:
                 params.append(p)

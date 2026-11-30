@@ -42,6 +42,8 @@ dependencies = [
   "pandas<3",
   "pint",
   "pydantic>=2",
+  # https://github.com/ecmwf/anemoi-transform/issues/345
+  "pyproj<3.8",
 ]
 optional-dependencies.all = [ "anemoi-transform[plots]" ]
 optional-dependencies.dev = [ "anemoi-transform[all,docs,tests]" ]
@@ -86,6 +88,7 @@ disable_error_code = [ "import-untyped" ]
 strict = false
 
 [tool.pytest]
+ini_options.addopts = "-n logical --maxprocesses=16"
 ini_options.pythonpath = [ "tests" ]
 
 [tool.pydocstringformatter]

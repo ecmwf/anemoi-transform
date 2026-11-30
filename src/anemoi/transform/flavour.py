@@ -18,6 +18,18 @@ from anemoi.transform import Field
 from anemoi.transform import FieldList
 from anemoi.transform.fields import MISSING_METADATA
 from anemoi.transform.fields import Flavour
+from anemoi.transform.metadata import get_metadata
+from anemoi.transform.metadata import key_to_component
+
+LOG = logging.getLogger(__name__)
+
+# Labels set on the fields whose level or level type a flavour set. The level
+# or level type a flavour sets can be the field's own GRIB one (e.g.
+# ``levelist: 2`` on a 2 m temperature): the field alone does not tell them
+# from the ones decoded from GRIB (see the ``mars`` retrieval system).
+FLAVOUR_LEVEL_LABEL = "labels.anemoi_flavour_level"
+FLAVOUR_LEVTYPE_LABEL = "labels.anemoi_flavour_levtype"
+_FLAVOUR_LABELS = {"vertical.level": FLAVOUR_LEVEL_LABEL, "vertical.level_type": FLAVOUR_LEVTYPE_LABEL}
 
 
 class _FieldMetadataMapping:
@@ -33,7 +45,9 @@ class _FieldMetadataMapping:
     ``paramId``) as well as MARS-style keys (e.g. ``param``, ``levtype``).
     """
 
-    def __init__(self, field: Field) -> None:
+    _MISSING = object()
+
+    def __init__(self, field: Field, unresolved: set[str]) -> None:
         self._field = field
         self._unresolved = unresolved
 
@@ -78,6 +92,8 @@ class RuleBasedFlavour(Flavour):
         for key, value in per_target.items():
             self.rules[key] = RuleSet.from_any(value)
 
+        self._unresolved_keys: set[str] = set()
+
     def apply(self, field: Field) -> Field:
         """Apply the flavour to a single field.
 
@@ -89,9 +105,17 @@ class RuleBasedFlavour(Flavour):
         Returns
         -------
         Field
-            The field with the applied flavour.
+            The field with the applied flavour, labelled with
+            :data:`FLAVOUR_LEVEL_LABEL` / :data:`FLAVOUR_LEVTYPE_LABEL` when
+            the flavour set its level / level type.
         """
-        return Field.flavoured(field, self)
+        flavoured = Field.flavoured(field, self)
+        labels = {}
+        for key in self.keys():
+            label = _FLAVOUR_LABELS.get(key_to_component(key))
+            if label is not None and self(key, field) is not MISSING_METADATA:
+                labels[label] = True
+        return flavoured.set(**labels) if labels else flavoured
 
     def map(self, fieldlist: FieldList) -> FieldList:
         """Apply the flavour to a fieldlist.
@@ -107,6 +131,16 @@ class RuleBasedFlavour(Flavour):
             The list of fields with the applied flavour.
         """
         return FieldList.from_fields([self.apply(field) for field in fieldlist])
+
+    def keys(self) -> Any:
+        """The metadata keys this flavour may override.
+
+        Returns
+        -------
+        Any
+            The keys targeted by the flavour rules.
+        """
+        return self.rules.keys()
 
     def __call__(self, key: str, field: Field) -> Any:
         """Called when the field metadata is queried.

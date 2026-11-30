@@ -17,8 +17,6 @@ from typing import Union
 
 from anemoi.utils.dates import as_timedelta
 
-from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE
-from anemoi.transform.metadata import mars_to_component
 from anemoi.transform.units import Units
 from anemoi.transform.variables import Variable
 from anemoi.transform.variables.schemas import LegacyVariableSchema

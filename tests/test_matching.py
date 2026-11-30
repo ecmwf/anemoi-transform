@@ -221,5 +221,5 @@ def test_matching_spec_param_is_deprecated_alias():
 
     a = mock_field(**{"parameter.variable": "a", "time.valid_datetime": "2000-01-01T00:00Z", "vertical.level": 850})
     b = mock_field(**{"parameter.variable": "b", "time.valid_datetime": "2000-01-01T00:00Z", "vertical.level": 850})
-    result = AddFieldsParam(a="a", b="b").forward(ekd.create_fieldlist([a, b]))
+    result = AddFieldsParam(a="a", b="b").forward(FieldList.from_fields([a, b]))
     assert [f.parameter.variable() for f in result] == ["c"]

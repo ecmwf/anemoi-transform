@@ -10,9 +10,12 @@
 
 import logging
 import re
+from typing import Any
 
 from anemoi.transform import Field
 from anemoi.transform.fields import metadata_key
+from anemoi.transform.metadata import COMPUTED_FORCINGS
+from anemoi.transform.metadata import RENAMED_PARAM_LABEL
 from anemoi.transform.naming import Naming
 from anemoi.transform.naming import naming_registry
 
@@ -33,29 +36,14 @@ _TEMPLATE_SPLIT = re.compile(r"\{([^}]*)\}")
 # Computed forcing variables are identified by name alone and never carry a
 # meaningful level distinction: any level suffix inherited from the template
 # field they were built from is stripped from their name.
-COMPUTED_FORCINGS = frozenset(
-    [
-        "cos_julian_day",
-        "cos_latitude",
-        "cos_local_time",
-        "cos_longitude",
-        "cos_solar_zenith_angle",
-        "insolation",
-        "latitude",
-        "longitude",
-        "sin_julian_day",
-        "sin_latitude",
-        "sin_local_time",
-        "sin_longitude",
-    ]
-)
 
 
 def _to_earthkit10_template(template: str) -> str:
     """Translate bare ``{key}`` → earthkit 1.0 path ``{component.key}``.
 
-    Known legacy keys (``param``, ``level``, ``levelist``) are mapped to their
-    earthkit 1.0 equivalents (``parameter.variable``, ``vertical.level``).
+    Known legacy keys (``param``, ``level``) are mapped to their earthkit 1.0
+    equivalents (``parameter.variable``, ``vertical.level``); ``levelist`` is
+    the level of the field's name (:data:`NAME_LEVEL`, see :func:`name_level`).
     Already-prefixed forms such as ``{parameter.variable}`` are left unchanged
     (idempotent).  Unknown bare keys fall back to ``{metadata.key}`` so that
     custom template entries still work.
@@ -75,51 +63,82 @@ def _to_earthkit10_template(template: str) -> str:
             # Type-qualified keys must use metadata.key:type — component
             # paths (e.g. vertical.level:d) do not support eccodes types.
             return "{metadata." + key + type_qual + "}"
+        if key == "levelist":
+            # The MARS levelist, not the GRIB level (see :func:`name_level`)
+            return "{" + NAME_LEVEL + "}"
         return "{" + metadata_key(key, default=f"metadata.{key}") + "}"
 
     return _BARE_TEMPLATE_VAR.sub(_replace, template)
 
 
-def _strip_zero_level_suffix(name: str) -> str:
-    """Strip level suffixes from surface fields and computed forcing variables.
+# Template key standing for the level of a field's name (``{levelist}``).
+NAME_LEVEL = "anemoi.name_level"
 
-    In earthkit-data 1.0 ``vertical.level`` returns 0 for surface-type fields
-    (level_type='surface', 'meanSea', etc.) rather than None.  A
-    ``{param}_{levelist}`` template therefore produces names like ``"2t_0"``
-    or ``"cos_latitude_0"`` for surface variables; the ``_0`` suffix is
-    removed after template evaluation, restoring the legacy variable naming
-    (``"2t"``, ``"cos_latitude"``).
 
-    For computed forcing variables (e.g. ``cos_julian_day``), any trailing
-    ``_<digits>`` level suffix is stripped regardless of the level value.
+def name_level(field: Field) -> Any:
+    """Return the level of a field's name (``{levelist}`` in a naming template), or None.
 
-    Level-bearing names such as ``"t_700"`` are returned unchanged.
+    This is eccodes' ``levelist`` key, as earthkit-data 0.x gave it. eccodes has none for many single-level
+    fields (e.g. ECMWF soil layers or 10 m fields, filed under MARS ``levtype=sfc``), whose ``vertical.level``
+    is their GRIB level (7, 10). A flavour or a filter that sets the level of such a field is followed, also to
+    its GRIB level (a flavour records it on the field), and one that sets it to None removes it, as in 0.x.
+    Computed forcings have no level.
+
+    Parameters
+    ----------
+    field : Field
+        The (wrapped or raw) field.
+
+    Returns
+    -------
+    Any
+        The level, or None.
     """
-    if name is None:
-        return name
+    from anemoi.transform.flavour import FLAVOUR_LEVEL_LABEL
+    from anemoi.transform.grib import grib_message
 
-    # Surface level: always strip _0
-    if name.endswith("_0"):
-        return name[:-2]
+    if field.get("parameter.variable", default=None) in COMPUTED_FORCINGS:
+        return None
+    # Only readable on fields no filter has changed
+    levelist = field.get("metadata.levelist", default=None)
+    if levelist is not None:
+        return levelist
+    level = field.get("vertical.level", default=None)
+    grib = grib_message(field)
+    if grib is None and level == 0:
+        # earthkit-data 1.0 gives surface-type fields a level of 0 rather than None
+        return None
+    if level is None or grib is None or grib.get("levelist", default=None) is not None:
+        return level
+    if field.get(FLAVOUR_LEVEL_LABEL, default=False):
+        return level
+    # The filters that set the level of such a field change it (e.g. soil_to_levtype_sol)
+    return None if level == grib.get("level", default=None) else level
 
-    # Computed forcing variables: strip any trailing _<digits> level suffix
-    for var_name in COMPUTED_FORCINGS:
-        if name.startswith(var_name + "_"):
-            suffix = name[len(var_name) + 1 :]
-            if suffix.isdigit():
-                return var_name
 
-    return name
+def _template_value(field: Field, key: str) -> Any:
+    """Return the value of a template key for a field, or None when the name has no such part."""
+    if key == NAME_LEVEL:
+        return name_level(field)
+    if key == "parameter.variable" and (renamed := field.get(RENAMED_PARAM_LABEL, default=None)) is not None:
+        return renamed
+    value = field.get(key, default=None)
+    if key == "vertical.level" and (value == 0 or field.get("parameter.variable", default=None) in COMPUTED_FORCINGS):
+        # earthkit-data 1.0 gives surface-type fields a level of 0 rather than None, and
+        # computed forcings inherit the level of the field they were built from
+        return None
+    return value
 
 
 @naming_registry.register("template")
 class TemplateNaming(Naming):
     """Name fields by evaluating a ``{key}`` template against their metadata.
 
-    Bare legacy keys (``param``, ``level``, ``levelist``) are translated to
-    their earthkit 1.0 component paths; unknown bare keys are looked up under
-    ``metadata.``.  A trailing ``_0`` level suffix (surface fields) and level
-    suffixes on computed forcing variables are stripped from the result.
+    Bare legacy keys (``param``, ``level``) are translated to their earthkit
+    1.0 component paths and ``levelist`` is the level of the field's name
+    (see :func:`name_level`); unknown bare keys are looked up under
+    ``metadata.``.  Surface fields (level 0) and computed forcings have no
+    level in their name.
     """
 
     def __init__(self, template: str) -> None:
@@ -133,14 +152,14 @@ class TemplateNaming(Naming):
         bits: list[str] = []
         for i, part in enumerate(self._parts):
             if i % 2:
-                value = field.get(part, default=None)
+                value = _template_value(field, part)
                 if value is None:
                     bits = bits[:-1]
                 else:
                     bits.append(str(value))
             else:
                 bits.append(part)
-        return _strip_zero_level_suffix("".join(bits))
+        return "".join(bits)
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}({self.template!r})"

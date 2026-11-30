@@ -208,8 +208,9 @@ class MaskVariable(Filter):
         Field
             Transformed field.
         """
-        values = field.to_numpy(flatten=True)
-        values[self.mask] = np.nan
+        # copy: `to_numpy` can return a view, and masking in place would edit the source field
+        values = field.to_numpy(flatten=True).copy()
+        values[self._compute_mask(values) if self.self_mask else self.mask] = np.nan
 
         if self.rename is not None:
             param = field.parameter.variable()
@@ -218,7 +219,11 @@ class MaskVariable(Filter):
 
         return Field.from_numpy(values, template=field)
 
-    def _separate_mask_and_fields(self, fields: FieldList) -> tuple[np.ndarray, FieldList]:
+    def _separate_mask_and_fields(self, fields: FieldList) -> tuple[np.ndarray | None, FieldList]:
+        if self.self_mask:
+            # the mask is computed from each field in turn, in forward_transform
+            return None, fields
+
         if self.mask_param is None:
             return self.mask, fields
 

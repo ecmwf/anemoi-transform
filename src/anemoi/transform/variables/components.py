@@ -25,6 +25,7 @@ from typing import Any
 from typing import ClassVar
 from typing import get_args
 
+from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE
 from anemoi.transform.units import Units
 from anemoi.transform.variables import Variable
 from anemoi.transform.variables.from_dict import VariableFromDictionary
@@ -41,21 +42,9 @@ SCHEMA = get_args(VariableSchemaV1.model_fields["schema_"].annotation)[0]
 # abbreviations. Level types without an entry map to None (unknown):
 # `Variable.compatible` tolerates unknown level types, while a wrong
 # `False` would fail hard against legacy metadata.
-LEVEL_TYPE_MAPPING = {
-    "surface": "sfc",
-    "pressure": "pl",
-    "model": "ml",
-    "hybrid": "ml",
-    "depth_below_ground_level": "sfc",
-    "depth_below_land_layer": "sfc",
-    "depth_below_land_level": "sfc",
-    "height_above_ground": "sfc",
-    "height_above_ground_level": "sfc",
-    "mean_sea": "sfc",
-    "entire_atmosphere": "sfc",
-    "potential_vorticity": "pv",
-    "potential_temperature": "pt",
-}
+# earthkit-data level type -> MARS ``levtype`` (single source of truth in
+# :mod:`anemoi.transform.metadata`).
+LEVEL_TYPE_MAPPING = LEVEL_TYPE_TO_LEVTYPE
 
 
 class ComponentVariable(Variable):

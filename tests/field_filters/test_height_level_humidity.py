@@ -1,3 +1,12 @@
+# (C) Copyright 2026 Anemoi contributors.
+#
+# This software is licensed under the terms of the Apache Licence Version 2.0
+# which can be obtained at http://www.apache.org/licenses/LICENSE-2.0.
+#
+# In applying this licence, ECMWF does not waive the privileges and immunities
+# granted to it by virtue of its status as an intergovernmental organisation
+# nor does it submit to any jurisdiction.
+
 import numpy as np
 import pytest
 from anemoi.utils.testing import skip_if_offline
@@ -138,9 +147,9 @@ def specific_humidity_source_descending_levels(test_source):
     # As specific_humidity_source, but with the model level fields supplied in
     # descending level order, so that the filter has to sort them itself.
     HEIGHT_LEVEL_SPECIFIC_HUMIDITY_SPEC = [
-        {"parameter.variable": "2sh", "data.values": Q2M_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "sp", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "2t", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2sh", "parameter.units": "kg kg**-1", "data.values": Q2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "sp", "parameter.units": "Pa", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2t", "parameter.units": "K", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
     ]
     for level, values in sorted(T_VALUES.items(), reverse=True):
         HEIGHT_LEVEL_SPECIFIC_HUMIDITY_SPEC.append(

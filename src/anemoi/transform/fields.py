@@ -33,6 +33,10 @@ from earthkit.data import FieldList as _EkdFieldList
 from earthkit.data.core.order import build_remapping
 
 from anemoi.transform.data import DataContainer
+from anemoi.transform.metadata import key_to_component
+from anemoi.transform.metadata import mars_keys
+from anemoi.transform.metadata import mars_to_component
+from anemoi.transform.metadata import mars_value_to_component
 from anemoi.transform.units import Units
 
 LOG = logging.getLogger(__name__)
@@ -104,25 +108,12 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-# Legacy (GRIB-style) metadata key names mapped to earthkit-data 1.0
-# component paths. This is the single source of truth for that mapping;
-# all key-by-key translation goes through :func:`metadata_key`.
-_METADATA_KEY_MAPPING = {
-    "valid_datetime": "time.valid_datetime",
-    "base_datetime": "time.base_datetime",
-    "step": "time.step",
-    "param": "parameter.variable",
-    "shortName": "parameter.variable",
-    "units": "parameter.units",
-    "levtype": "vertical.level_type",
-    "level": "vertical.level",
-    "levelist": "vertical.level",
-    "number": "ensemble.member",
-}
-
-
 def metadata_key(key: str, default: str | None = None) -> str:
     """Translate a metadata key to its earthkit-data 1.0 component path.
+
+    The legacy-key mapping itself lives in :mod:`anemoi.transform.metadata`
+    (the single source of truth); this function adds the deprecation warning
+    for user-facing surfaces that accept legacy keys.
 
     Component paths (keys containing a ``.``, e.g. ``parameter.variable``)
     pass through unchanged. Legacy GRIB/MARS-style keys (``param``,
@@ -148,7 +139,7 @@ def metadata_key(key: str, default: str | None = None) -> str:
     """
     if "." in key:
         return key
-    mapped = _METADATA_KEY_MAPPING.get(key)
+    mapped = mars_to_component(key, default=None)
     if mapped is not None:
         warnings.warn(
             f"Metadata key {key!r} is deprecated, use {mapped!r} instead",
@@ -158,7 +149,7 @@ def metadata_key(key: str, default: str | None = None) -> str:
         return mapped
     if default is not None:
         return default
-    raise ValueError(f"Unknown metadata key {key!r}. Known legacy keys: {sorted(_METADATA_KEY_MAPPING)}")
+    raise ValueError(f"Unknown metadata key {key!r}. Known legacy keys: {sorted(mars_keys())}")
 
 
 def _flatten_metadata(metadata: dict[str, Any], prefix: str = "") -> Iterator[tuple[str, Any]]:
@@ -275,12 +266,15 @@ class Field:
 
     @property
     def number(self) -> int:
-        """The ensemble member of the field (``metadata.number``).
+        """The ensemble member of the field (``ensemble.member``), as an int.
 
-        Fields that carry no ensemble information are member 0, following
-        the convention used throughout the pipelines.
+        ``ensemble.member`` is set for any source (not only GRIB, unlike
+        ``metadata.number``) and is a string in earthkit-data 1.x. Fields
+        that carry no ensemble information are member 0, following the
+        convention used throughout the pipelines.
         """
-        return self._field.get("metadata.number", default=None) or 0
+        member = self._field.get("ensemble.member", default=None)
+        return 0 if member is None else int(member)
 
     def check_units(self, expected: str) -> None:
         """Check that the field's units match ``expected``.
@@ -388,6 +382,13 @@ class Field:
     def from_numpy(cls, array: np.ndarray, *, template: "Field", name=None, **metadata: Any) -> "Field":
         """Create a new field from a numpy array.
 
+        The shape of the new field follows the geography of the template, not the
+        shape of the array: a flat array on a 2-D grid gives a 2-D field, and a 2-D
+        array on an unstructured geography gives a 1-D field. The array must have as
+        many values as the template has points. To change the points, set the new
+        geography first with :meth:`Field.from_latitudes_longitudes`; flat
+        coordinates give a 1-D field.
+
         Parameters
         ----------
         array : np.ndarray
@@ -433,16 +434,28 @@ class Field:
             warning). A value that is itself a ``dict`` is expanded as a
             component, so ``parameter={"variable": v, "units": u}`` is
             equivalent to ``**{"parameter.variable": v, "parameter.units": u}``.
-            Unknown bare keys raise ``ValueError``.
+            Any other bare key is stored as an arbitrary user label under the
+            ``labels`` namespace (see
+            :func:`anemoi.transform.metadata.key_to_component`), and legacy
+            ``levtype`` values are translated (e.g. ``sfc`` -> ``surface``).
+
+            Units given as a string are also kept as the ``labels.units``
+            label: earthkit-data parses ``parameter.units`` with pint, which
+            does not keep the spelling (``"Pa"`` reads back as ``"pascal"``).
 
         Returns
         -------
         Field
             The new field with the provided metadata.
         """
-        mapped_metadata = {metadata_key(key): value for key, value in _flatten_metadata(metadata)}
+        components = {}
+        for key, value in _flatten_metadata(metadata):
+            component = metadata_key(key, default=key_to_component(key))
+            components[component] = mars_value_to_component(key, value)
+        if isinstance(components.get("parameter.units"), str):
+            components.setdefault("labels.units", components["parameter.units"])
         template = template if isinstance(template, cls) else cls(template)
-        return template.set(**mapped_metadata)
+        return template.set(**components)
 
     @classmethod
     def with_name(cls, field: "Field", name: str) -> "Field":
@@ -531,8 +544,8 @@ class Field:
         field : Field
             The field to which the flavour is applied.
         flavour : Flavour
-            The flavour used to resolve metadata keys. Must expose its target
-            keys via a ``rules`` mapping (e.g. ``RuleBasedFlavour``).
+            The flavour used to resolve metadata keys; :meth:`Flavour.keys`
+            gives the keys it may override.
 
         Returns
         -------
@@ -541,15 +554,11 @@ class Field:
         """
         raw = _unwrap_field(field)
         wrapped = field if isinstance(field, Field) else cls(raw)
-        rules = getattr(flavour, "rules", None)
-        if rules is None:
-            raise NotImplementedError(f"Cannot apply a flavour of type {type(flavour).__name__}: no 'rules' mapping")
-
         overrides = {}
-        for key in rules:
+        for key in flavour.keys():
             value = flavour(key, wrapped)
             if value is not MISSING_METADATA:
-                overrides[metadata_key(key, default=f"metadata.{key}")] = value
+                overrides[metadata_key(key, default=f"metadata.{key}")] = mars_value_to_component(key, value)
 
         if not overrides:
             return wrapped

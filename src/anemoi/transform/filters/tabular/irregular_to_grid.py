@@ -176,10 +176,10 @@ class IrregularToGrid(Filter):
             for param, arr in grids.items():
                 field_dicts.append(
                     {
-                        "values": arr[t],
                         "parameter": {"variable": param},
-                        "time": {"valid_datetime": valid_dt},
+                        "data": {"values": arr[t]},
                         "geography": {"latitudes": latitudes, "longitudes": longitudes},
+                        "time": {"valid_datetime": valid_dt},
                     }
                 )
         return FieldList.from_dicts(field_dicts)

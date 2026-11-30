@@ -290,23 +290,6 @@ class SpecificToRelativeAtHeightLevel(MatchingFieldsFilter):
             self.B,
         )
 
-        # a single target height is requested, so drop the leading level dimension
-        return vertical.interpolate_hybrid_to_height_levels(
-            pressure_at_model_levels,
-            self.height,
-            temperature_at_model_levels,
-            specific_humidity_at_model_levels,
-            0,
-            surface_pressure,
-            self.A,
-            self.B,
-            h_type="geopotential",
-            h_reference="ground",
-            interpolation="linear",
-            aux_bottom_data=surface_pressure,
-            aux_bottom_h=0.0,
-        )[0]
-
     def forward_transform(
         self,
         specific_humidity_at_height_level: Field,
@@ -513,23 +496,6 @@ class SpecificToDewpointAtHeightLevel(MatchingFieldsFilter):
             self.A,
             self.B,
         )
-
-        # a single target height is requested, so drop the leading level dimension
-        return vertical.interpolate_hybrid_to_height_levels(
-            pressure_at_model_levels,
-            self.height,
-            temperature_at_model_levels,
-            specific_humidity_at_model_levels,
-            0,
-            surface_pressure,
-            self.A,
-            self.B,
-            h_type="geopotential",
-            h_reference="ground",
-            interpolation="linear",
-            aux_bottom_data=surface_pressure,
-            aux_bottom_h=0.0,
-        )[0]
 
     def forward_transform(
         self,

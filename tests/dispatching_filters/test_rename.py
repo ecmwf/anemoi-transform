@@ -46,10 +46,10 @@ def test_rename_field(grib_source):
 
     for original, result in zip(grib_source, pipeline):
         assert isinstance(result, Field)
-        # Renaming 'param' names the field (labels.name); metadata is untouched.
+        # Renaming 'param' sets the parameter used for naming (labels.param); metadata is untouched.
         if original.parameter.variable() == "z":
-            assert result.name == "geopotential"
+            assert result.get("labels.param") == "geopotential"
         elif original.parameter.variable() == "t":
-            assert result.name == "temperature"
+            assert result.get("labels.param") == "temperature"
         else:
             raise RuntimeError(f"Unexpected param: {original.metadata('param')}")

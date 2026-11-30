@@ -25,7 +25,6 @@ def test_rescale(fieldlist: FieldList) -> None:
     """
 
     before_filter = {field.parameter.variable(): field.to_numpy().copy() for field in fieldlist}
-    units_before = {field.parameter.variable(): field.parameter.units() for field in fieldlist}
 
     # rescale from K to °C
     k_to_deg = create_filter("rescale", scale=1.0, offset=-273.15, param="2t", units="degC")

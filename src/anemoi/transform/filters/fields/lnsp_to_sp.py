@@ -14,7 +14,6 @@ import numpy as np
 from anemoi.transform import Field
 from anemoi.transform.filter import SingleFieldFilter
 from anemoi.transform.filters.fields import filter_registry
-from anemoi.transform.metadata import mars_value_to_component
 
 
 class LnspToSp(SingleFieldFilter):
@@ -48,7 +47,7 @@ class LnspToSp(SingleFieldFilter):
             template=log_of_surface_pressure,
             parameter={"variable": self.surface_pressure, "units": "Pa"},
         )
-        return field.set(vertical={"level": None, "level_type": None})
+        return field.set(vertical={"level": None, "level_type": "surface"})
 
     def backward_transform(self, surface_pressure: Field) -> Field:
         """Convert surface surface pressure to ln(surface_pressure).
@@ -64,18 +63,14 @@ class LnspToSp(SingleFieldFilter):
             The natural log of surface pressure.
         """
         surface_pressure.check_units("Pa")
-        return Field.from_numpy(
+        field = Field.from_numpy(
             np.log(surface_pressure.to_numpy()),
             template=surface_pressure,
-            parameter={"variable": self.log_of_surface_pressure},
+            parameter={"variable": self.log_of_surface_pressure, "units": "Numeric"},
         )
-        # Set the whole vertical component: vertical.* keys cannot be set on a field without one.
-        return field.set(
-            vertical={
-                "level": surface_pressure.get("vertical.level"),
-                "level_type": mars_value_to_component("levtype", "ml"),
-            }
-        )
+        # Set the whole vertical component (vertical.* keys cannot be set on a field
+        # without one), keeping the level of the surface pressure field.
+        return field.set(vertical={"level": surface_pressure.get("vertical.level"), "level_type": "hybrid"})
 
     def patch_data_request(self, data_request: dict[str, Any]) -> dict[str, Any]:
         """Modify the data request to include the other parameter.

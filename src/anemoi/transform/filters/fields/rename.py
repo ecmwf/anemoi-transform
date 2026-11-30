@@ -10,38 +10,29 @@
 import re
 
 from anemoi.transform import Field
-from anemoi.transform.fields import metadata_key
 from anemoi.transform.filter import SingleFieldFilter
 from anemoi.transform.filters.fields import filter_registry
-
-# Renaming these keys renames the field itself: the new value is attached as
-# the field's name (the ``labels.name`` label, see ``anemoi.transform.naming``)
-# rather than overwriting the underlying metadata.
-_NAME_KEYS = ("name", "param")
+from anemoi.transform.metadata import RENAMED_PARAM_LABEL
+from anemoi.transform.metadata import get_metadata
 
 
 def _apply_rename(field: Field, what: str, value: str) -> Field:
-    if what in _NAME_KEYS:
+    # Renaming ``name`` sets the field's whole name (the ``labels.name`` label, see
+    # ``anemoi.transform.naming``). Renaming ``param`` sets the parameter used by the
+    # naming template (so the level is still added, e.g. ``temperature_500``). In both
+    # cases the underlying metadata, and so the MARS request, is untouched.
+    if what == "name":
         return Field.with_name(field, value)
+    if what == "param":
+        return field.set(**{RENAMED_PARAM_LABEL: value})
     return Field.with_new_metadata(template=field, **{what: value})
 
 
-def _get_metadata(field, key):
-    """Get metadata value by key, trying original metadata keys first, then component API."""
-    try:
-        return field.metadata(key)
-    except (KeyError, TypeError):
-        pass
-
-    # Try the mapped component key
-    try:
-        mapped = metadata_key(key)
-    except ValueError:
-        return None
-    try:
-        return field.get(mapped)
-    except (KeyError, TypeError) as e:
-        raise KeyError(f"Cannot get metadata for key '{key}'") from e
+def _get(field: Field, key: str, **kwargs):
+    """Get a metadata value, following an earlier rename of ``param``."""
+    if key == "param" and (renamed := field.get(RENAMED_PARAM_LABEL, default=None)) is not None:
+        return renamed
+    return get_metadata(field, key, **kwargs)
 
 
 class FormatRename:
@@ -56,11 +47,11 @@ class FormatRename:
         self.format_keys = [b.replace(":", self._delimiter) for b in self.bits]
 
     def rename(self, field):
-        md = get_metadata(field, self.what, default=None)
+        md = _get(field, self.what, default=None)
         if md is None:
             return field
 
-        values = [get_metadata(field, b) for b in self.bits]
+        values = [_get(field, b) for b in self.bits]
 
         kwargs = dict(zip(self.format_keys, values))
         return _apply_rename(field, self.what, self.format.format(**kwargs))
@@ -72,7 +63,7 @@ class DictRename:
         self.renaming = renaming
 
     def rename(self, field):
-        md = get_metadata(field, self.what, default=None)
+        md = _get(field, self.what, default=None)
         if md is None:
             return field
 

@@ -238,16 +238,16 @@ def _earthkit_field(level_type: str, level: int | None = None):
         # MARS represents these as surface
         ("height_above_ground_level", "sfc"),
         ("depth_below_land_level", "sfc"),
+        ("mean_sea", "sfc"),
+        ("entire_atmosphere", "sfc"),
         # no MARS equivalent - treated as unset
         ("snow", None),
-        ("mean_sea", None),
-        ("entire_atmosphere", None),
     ],
 )
 def test_variable_from_earthkit_level_type(level_type, expected) -> None:
     """earthkit-data level types are converted to MARS level types."""
     variable = Variable.from_earthkit("t", _earthkit_field(level_type, 500))
-    assert variable.mars.get("levtype") == expected
+    assert variable.grib_keys.get("levtype") == expected
 
 
 def test_variable_from_earthkit_level_type_properties() -> None:
@@ -270,29 +270,38 @@ def test_variable_level_type_mapping_keys_are_known() -> None:
     """
     from earthkit.data.field.component.level_type import LevelTypes
 
-    from anemoi.transform.variables.from_dict import VariableFromEarthkit
+    from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE
 
     known_names = {level_type.value.name for level_type in LevelTypes}
-    unknown = set(VariableFromEarthkit._LEVEL_TYPE_MAPPING) - known_names
+    unknown = set(LEVEL_TYPE_TO_LEVTYPE) - known_names
     assert not unknown, f"Unknown earthkit level type names: {sorted(unknown)}"
 
 
 def test_variable_from_earthkit_accumulation() -> None:
-    """Accumulations are detected from the field, and unknown time processing is None."""
+    """Accumulations are detected from the field, and survive setting mapped keys."""
+    import datetime
+
     import earthkit.data as ekd
 
-    from anemoi.transform.fields import new_field_with_metadata
+    from anemoi.transform import Field
 
     t2m = ekd.from_source("sample", "test.grib").to_fieldlist()[0]
-    assert Variable.from_earthkit("2t", t2m).is_accumulation is None
+    assert Variable.from_earthkit("2t", t2m).is_accumulation is False
 
-    tp = t2m.set(**{"metadata.stepType": "accum"})
+    tp = Field(t2m).set(
+        **{
+            "proc.time_method": "accum",
+            "proc.time_value": datetime.timedelta(hours=6),
+            "time.step": datetime.timedelta(hours=6),
+        }
+    )
     variable = Variable.from_earthkit("tp", tp)
     assert variable.is_accumulation is True
     assert variable.time_processing == "accumulation"
+    assert variable.period == datetime.timedelta(hours=6)
 
     # survives setting mapped keys, which drops the raw GRIB metadata
-    renamed = new_field_with_metadata(tp, param="tp")
+    renamed = Field.with_new_metadata(tp, param="tp")
     assert Variable.from_earthkit("tp", renamed).is_accumulation is True
 
 

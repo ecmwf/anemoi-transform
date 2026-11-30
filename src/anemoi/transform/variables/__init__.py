@@ -62,6 +62,7 @@ def _same_units(units1: Any, units2: Any) -> bool:
     except Exception:
         return False
 
+
 # Serialisation schema name → implementing class, as "module.Class" paths
 # (resolved lazily to avoid import cycles).  The `None` entry handles
 # legacy dictionaries that predate the "schema" key.

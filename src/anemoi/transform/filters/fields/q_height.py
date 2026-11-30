@@ -9,12 +9,13 @@
 from collections.abc import Iterator
 from typing import Literal
 
-import earthkit.data as ekd
 import numpy as np
 from earthkit.meteo import thermo
 from earthkit.meteo import vertical
 from numpy.typing import NDArray
 
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 from anemoi.transform.constants import model_level_AB as predefined_AB
 from anemoi.transform.filters.fields import filter_registry
 
@@ -23,6 +24,34 @@ from .matching import MatchingSpec
 
 # Protection against zero relative or specific humidity when calculating dewpoint temperature
 EPS_SPECIFIC = 1.0e-8
+
+
+def _pressure_at_height_level(height: float, t: NDArray, q: NDArray, sp: NDArray, A: NDArray, B: NDArray) -> NDArray:
+    """Pressure at a height above the surface, from model full-levels.
+
+    Replacement for ``earthkit.meteo.vertical.pressure_at_height_levels``,
+    removed in earthkit-meteo 1.0: pressure on the hybrid levels is
+    interpolated linearly in geopotential above ground, with the surface
+    (``sp`` at height 0) as the auxiliary bottom point — the same algorithm
+    as the removed function.
+    """
+    p_full = vertical.pressure_on_hybrid_levels(sp, A=A, B=B, output="full")
+    p_height = vertical.interpolate_hybrid_to_height_levels(
+        data=p_full,
+        target_h=np.array([height]),
+        t=t,
+        q=q,
+        za=None,
+        sp=sp,
+        A=A,
+        B=B,
+        h_type="geopotential",
+        h_reference="ground",
+        interpolation="linear",
+        aux_bottom_data=sp,
+        aux_bottom_h=0.0,
+    )
+    return p_height[0, ...]
 
 
 def _set_AB(model_level_AB: str | dict[str, NDArray]) -> tuple:
@@ -40,7 +69,7 @@ def _set_AB(model_level_AB: str | dict[str, NDArray]) -> tuple:
     return (np.array(model_level_AB["A"]), np.array(model_level_AB["B"]))
 
 
-def _check_consistency(A: NDArray, B: NDArray, model_level_fields: dict[str, ekd.FieldList]):
+def _check_consistency(A: NDArray, B: NDArray, model_level_fields: dict[str, FieldList]):
     # Assert that A and B coefficient have the same shape.
     assert A.shape == B.shape, "A and B coefficients must have same shape"
     for name, field in model_level_fields.items():
@@ -105,11 +134,15 @@ class SpecificToRelativeAtHeightLevelWithP(MatchingFieldsFilter):
 
     def forward_transform(
         self,
-        specific_humidity_at_height_level: ekd.Field,
-        temperature_at_height_level: ekd.Field,
-        pressure_at_height_level: ekd.Field,
-    ) -> Iterator[ekd.Field]:
+        specific_humidity_at_height_level: Field,
+        temperature_at_height_level: Field,
+        pressure_at_height_level: Field,
+    ) -> Iterator[Field]:
         """This will return the relative humidity along with temperature from specific humidity and temperature"""
+
+        specific_humidity_at_height_level.check_units("kg kg**-1")
+        temperature_at_height_level.check_units("K")
+        pressure_at_height_level.check_units("Pa")
 
         # If we want to take into account the mixed / ice phase when T ~ 0C / T < 0C
         # Then it is best to go through td: q --> td --> rh. (see https://github.com/ecmwf/earthkit-meteo/issues/15)
@@ -121,19 +154,26 @@ class SpecificToRelativeAtHeightLevelWithP(MatchingFieldsFilter):
         )
 
         # Return the fields
-        yield self.new_field_from_numpy(
+        yield Field.from_numpy(
             relative_humidity_at_height_level,
             template=specific_humidity_at_height_level,
-            param=self.relative_humidity_at_height_level,
+            parameter={
+                "variable": self.relative_humidity_at_height_level,
+                "units": "%",
+            },
         )
 
     def backward_transform(
         self,
-        relative_humidity_at_height_level: ekd.Field,
-        temperature_at_height_level: ekd.Field,
-        pressure_at_height_level: ekd.Field,
-    ) -> Iterator[ekd.Field]:
+        relative_humidity_at_height_level: Field,
+        temperature_at_height_level: Field,
+        pressure_at_height_level: Field,
+    ) -> Iterator[Field]:
         """This will return the specific humidity along with temperature from relative humidity and temperature"""
+
+        relative_humidity_at_height_level.check_units("%")
+        temperature_at_height_level.check_units("K")
+        pressure_at_height_level.check_units("Pa")
 
         specific_humidity_at_height_level = thermo.specific_humidity_from_relative_humidity(
             t=temperature_at_height_level.to_numpy(),
@@ -141,10 +181,13 @@ class SpecificToRelativeAtHeightLevelWithP(MatchingFieldsFilter):
             p=pressure_at_height_level.to_numpy(),
         )
 
-        yield self.new_field_from_numpy(
+        yield Field.from_numpy(
             specific_humidity_at_height_level,
             template=relative_humidity_at_height_level,
-            param=self.specific_humidity_at_height_level,
+            parameter={
+                "variable": self.specific_humidity_at_height_level,
+                "units": "kg kg**-1",
+            },
         )
 
 
@@ -238,38 +281,23 @@ class SpecificToRelativeAtHeightLevel(MatchingFieldsFilter):
         surface_pressure: NDArray,
     ) -> NDArray:
 
-        pressure_at_model_levels = vertical.pressure_on_hybrid_levels(
-            surface_pressure,
-            A=self.A,
-            B=self.B,
-            output="full",
-        )
-
-        # a single target height is requested, so drop the leading level dimension
-        return vertical.interpolate_hybrid_to_height_levels(
-            pressure_at_model_levels,
+        return _pressure_at_height_level(
             self.height,
             temperature_at_model_levels,
             specific_humidity_at_model_levels,
-            0,
             surface_pressure,
             self.A,
             self.B,
-            h_type="geopotential",
-            h_reference="ground",
-            interpolation="linear",
-            aux_bottom_data=surface_pressure,
-            aux_bottom_h=0.0,
-        )[0]
+        )
 
     def forward_transform(
         self,
-        specific_humidity_at_height_level: ekd.Field,
-        temperature_at_height_level: ekd.Field,
-        surface_pressure: ekd.Field,
-        specific_humidity_at_model_levels: ekd.FieldList,
-        temperature_at_model_levels: ekd.FieldList,
-    ) -> Iterator[ekd.Field]:
+        specific_humidity_at_height_level: Field,
+        temperature_at_height_level: Field,
+        surface_pressure: Field,
+        specific_humidity_at_model_levels: FieldList,
+        temperature_at_model_levels: FieldList,
+    ) -> Iterator[Field]:
         """This will return the relative humidity along with temperature from specific humidity and temperature"""
 
         # Check vertical consistency
@@ -281,6 +309,10 @@ class SpecificToRelativeAtHeightLevel(MatchingFieldsFilter):
                 self.temperature_at_model_levels: temperature_at_model_levels,
             },
         )
+
+        specific_humidity_at_height_level.check_units("kg kg**-1")
+        temperature_at_height_level.check_units("K")
+        surface_pressure.check_units("Pa")
 
         # Make sure model levels are ordered ascending (highest level first):
         specific_humidity_at_model_levels = specific_humidity_at_model_levels.order_by(
@@ -305,20 +337,23 @@ class SpecificToRelativeAtHeightLevel(MatchingFieldsFilter):
         )
 
         # Return the fields
-        yield self.new_field_from_numpy(
+        yield Field.from_numpy(
             relative_humidity_at_height_level,
             template=specific_humidity_at_height_level,
-            param=self.relative_humidity_at_height_level,
+            parameter={
+                "variable": self.relative_humidity_at_height_level,
+                "units": "%",
+            },
         )
 
     def backward_transform(
         self,
-        relative_humidity_at_height_level: ekd.Field,
-        temperature_at_height_level: ekd.Field,
-        surface_pressure: ekd.Field,
-        specific_humidity_at_model_levels: ekd.FieldList,
-        temperature_at_model_levels: ekd.FieldList,
-    ) -> Iterator[ekd.Field]:
+        relative_humidity_at_height_level: Field,
+        temperature_at_height_level: Field,
+        surface_pressure: Field,
+        specific_humidity_at_model_levels: FieldList,
+        temperature_at_model_levels: FieldList,
+    ) -> Iterator[Field]:
         """This will return the specific humidity along with temperature from relative humidity and temperature"""
 
         # Check vertical consistency
@@ -330,6 +365,10 @@ class SpecificToRelativeAtHeightLevel(MatchingFieldsFilter):
                 self.temperature_at_model_levels: temperature_at_model_levels,
             },
         )
+
+        relative_humidity_at_height_level.check_units("%")
+        temperature_at_height_level.check_units("K")
+        surface_pressure.check_units("Pa")
 
         # Make sure model levels are ordered ascending (highest level first):
         specific_humidity_at_model_levels = specific_humidity_at_model_levels.order_by(
@@ -349,10 +388,13 @@ class SpecificToRelativeAtHeightLevel(MatchingFieldsFilter):
             p=pressure_at_height_level,
         )
 
-        yield self.new_field_from_numpy(
+        yield Field.from_numpy(
             specific_humidity_at_height_level,
             template=relative_humidity_at_height_level,
-            param=self.specific_humidity_at_height_level,
+            parameter={
+                "variable": self.specific_humidity_at_height_level,
+                "units": "kg kg**-1",
+            },
         )
 
 
@@ -446,37 +488,22 @@ class SpecificToDewpointAtHeightLevel(MatchingFieldsFilter):
         surface_pressure: NDArray,
     ) -> NDArray:
 
-        pressure_at_model_levels = vertical.pressure_on_hybrid_levels(
-            surface_pressure,
-            A=self.A,
-            B=self.B,
-            output="full",
-        )
-
-        # a single target height is requested, so drop the leading level dimension
-        return vertical.interpolate_hybrid_to_height_levels(
-            pressure_at_model_levels,
+        return _pressure_at_height_level(
             self.height,
             temperature_at_model_levels,
             specific_humidity_at_model_levels,
-            0,
             surface_pressure,
             self.A,
             self.B,
-            h_type="geopotential",
-            h_reference="ground",
-            interpolation="linear",
-            aux_bottom_data=surface_pressure,
-            aux_bottom_h=0.0,
-        )[0]
+        )
 
     def forward_transform(
         self,
-        specific_humidity_at_height_level: ekd.Field,
-        surface_pressure: ekd.Field,
-        specific_humidity_at_model_levels: ekd.FieldList,
-        temperature_at_model_levels: ekd.FieldList,
-    ) -> Iterator[ekd.Field]:
+        specific_humidity_at_height_level: Field,
+        surface_pressure: Field,
+        specific_humidity_at_model_levels: FieldList,
+        temperature_at_model_levels: FieldList,
+    ) -> Iterator[Field]:
         """This will return the relative humidity along with temperature from specific humidity and temperature"""
         # Check vertical consistency
 
@@ -488,6 +515,9 @@ class SpecificToDewpointAtHeightLevel(MatchingFieldsFilter):
                 self.temperature_at_model_levels: temperature_at_model_levels,
             },
         )
+
+        specific_humidity_at_height_level.check_units("kg kg**-1")
+        surface_pressure.check_units("Pa")
 
         # Make sure model levels are ordered ascending (highest level first):
         specific_humidity_at_model_levels = specific_humidity_at_model_levels.order_by(
@@ -509,19 +539,22 @@ class SpecificToDewpointAtHeightLevel(MatchingFieldsFilter):
         )
 
         # Return the fields
-        yield self.new_field_from_numpy(
+        yield Field.from_numpy(
             dewpoint_temperature_at_height_level,
             template=specific_humidity_at_height_level,
-            param=self.dewpoint_temperature_at_height_level,
+            parameter={
+                "variable": self.dewpoint_temperature_at_height_level,
+                "units": "K",
+            },
         )
 
     def backward_transform(
         self,
-        dewpoint_temperature_at_height_level: ekd.Field,
-        surface_pressure: ekd.Field,
-        specific_humidity_at_model_levels: ekd.FieldList,
-        temperature_at_model_levels: ekd.FieldList,
-    ) -> Iterator[ekd.Field]:
+        dewpoint_temperature_at_height_level: Field,
+        surface_pressure: Field,
+        specific_humidity_at_model_levels: FieldList,
+        temperature_at_model_levels: FieldList,
+    ) -> Iterator[Field]:
         """This will return the specific humidity along with temperature from relative humidity and temperature"""
 
         # Check vertical consistency
@@ -533,6 +566,9 @@ class SpecificToDewpointAtHeightLevel(MatchingFieldsFilter):
                 self.temperature_at_model_levels: temperature_at_model_levels,
             },
         )
+
+        dewpoint_temperature_at_height_level.check_units("K")
+        surface_pressure.check_units("Pa")
 
         # Make sure model levels are ordered ascending (highest level first):
         specific_humidity_at_model_levels = specific_humidity_at_model_levels.order_by(
@@ -550,10 +586,13 @@ class SpecificToDewpointAtHeightLevel(MatchingFieldsFilter):
             td=dewpoint_temperature_at_height_level.to_numpy(), p=pressure_at_height_level
         )
 
-        yield self.new_field_from_numpy(
+        yield Field.from_numpy(
             specific_humidity_at_height_level,
             template=dewpoint_temperature_at_height_level,
-            param=self.specific_humidity_at_height_level,
+            parameter={
+                "variable": self.specific_humidity_at_height_level,
+                "units": "kg kg**-1",
+            },
         )
 
 

@@ -36,6 +36,13 @@ _MARS_TO_COMPONENT: dict[str, str] = {
 # earthkit-data component key -> MARS-style metadata key.
 _COMPONENT_TO_MARS: dict[str, str] = {v: k for k, v in _MARS_TO_COMPONENT.items()}
 
+# Alternative spellings of MARS-style keys, accepted on input only (so the
+# component -> MARS mapping above stays one-to-one).
+_MARS_ALIASES: dict[str, str] = {
+    "shortName": "param",
+    "level": "levelist",
+}
+
 # MARS levtype -> earthkit-data level type name.
 _LEVTYPE_TO_LEVEL_TYPE: dict[str, str] = {
     "sfc": "surface",
@@ -43,20 +50,32 @@ _LEVTYPE_TO_LEVEL_TYPE: dict[str, str] = {
     "ml": "hybrid",
     "pv": "potential_vorticity",
     "pt": "potential_temperature",
+    "sol": "soil_layer",
 }
 
 # earthkit-data level type name -> MARS levtype. MARS files some other level types under "sfc" too.
 # NB the keys must be earthkit-data level type *names*: get_level_type() silently
 # registers unknown names instead of raising, so a typo here would simply never
 # match. test_variable_level_type_mapping_keys_are_known guards against that.
+# earthkit-data level type -> MARS ``levtype``. Many-to-one: single-level
+# vertical coordinates (mean sea, entire atmosphere, ...) are all MARS ``sfc``.
 LEVEL_TYPE_TO_LEVTYPE: dict[str, str] = {
     **{v: k for k, v in _LEVTYPE_TO_LEVEL_TYPE.items()},
+    "depth_below_land_layer": "sfc",
     "depth_below_land_level": "sfc",
     "height_above_ground_level": "sfc",
+    "mean_sea": "sfc",
+    "entire_atmosphere": "sfc",
 }
 
 # Sentinel so that None can be passed as a default.
 _RAISE = object()
+
+# Label holding the parameter name given by a ``rename`` of ``param``. The
+# underlying metadata (and so the MARS request) keeps the source parameter;
+# naming templates use the renamed one for ``{param}`` (so a renamed field
+# keeps its level in its name, e.g. ``temperature_500``).
+RENAMED_PARAM_LABEL = "labels.param"
 
 # earthkit-data namespace for arbitrary, non-standard metadata.
 LABELS_NAMESPACE = "labels"
@@ -82,6 +101,7 @@ def mars_to_component(key: str, default: Any = _RAISE) -> Any:
     KeyError
         If the key is unknown and no default was given.
     """
+    key = _MARS_ALIASES.get(key, key)
     if key in _MARS_TO_COMPONENT:
         return _MARS_TO_COMPONENT[key]
     if default is _RAISE:
@@ -279,3 +299,39 @@ def get_metadata(field: ekd.Field, key: str, default: Any = _RAISE) -> Any:
     if default is _RAISE:
         raise KeyError(f"Cannot get metadata for key '{key}'")
     return default
+
+
+# Computed forcing variables (built by the ``forcings`` source from a template
+# field): identified by name alone, their GRIB metadata (if any) is the template's.
+COMPUTED_FORCINGS = frozenset(
+    [
+        "cos_julian_day",
+        "cos_latitude",
+        "cos_local_time",
+        "cos_longitude",
+        "cos_solar_zenith_angle",
+        "insolation",
+        "latitude",
+        "longitude",
+        "sin_julian_day",
+        "sin_latitude",
+        "sin_local_time",
+        "sin_longitude",
+    ]
+)
+
+
+def is_computed_forcing(field: Any) -> bool:
+    """Whether a field is a computed forcing, whose GRIB metadata (if any) is its template's.
+
+    Parameters
+    ----------
+    field : Field
+        The (wrapped or raw) field.
+
+    Returns
+    -------
+    bool
+        True if the field's variable is a known computed forcing.
+    """
+    return field.get("parameter.variable", default=None) in COMPUTED_FORCINGS

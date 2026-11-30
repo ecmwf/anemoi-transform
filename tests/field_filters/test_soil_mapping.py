@@ -11,9 +11,9 @@ import numpy as np
 import pytest
 
 from anemoi.transform.filters import create_filter_by_name as create_filter
+from anemoi.transform.filters.fields.soil_mapping import SOIL_LEVEL_TYPE
 from anemoi.transform.filters.fields.soil_mapping import SOIL_LEVTYPE
 from anemoi.transform.filters.fields.soil_mapping import SoilMapping
-from anemoi.transform.metadata import get_metadata
 
 from ..utils import assert_fields_equal
 from ..utils import collect_fields_by_param
@@ -59,7 +59,7 @@ def generic_soil_source(test_source):
     spec = [
         {
             "parameter.variable": generic,
-            "vertical.level_type": SOIL_LEVTYPE,
+            "vertical.level_type": SOIL_LEVEL_TYPE,
             "vertical.level": level,
             "data.values": values,
             **MOCK_FIELD_METADATA,
@@ -96,16 +96,16 @@ def test_soil_to_levtype_sol(soil_source):
         (output_fields["vsw"], "vsw"),
     ):
         for field in fields:
-            assert field.parameter.variable() == expected
-            assert get_metadata(field, "levtype") == SOIL_LEVTYPE
-            assert get_metadata(field, "levelist") in (1, 2, 3)
+            assert field.get("parameter.variable") == expected
+            assert field.get("vertical.level_type") == SOIL_LEVEL_TYPE
+            assert field.get("vertical.level") in (1, 2, 3)
 
 
 def test_soil_to_levtype_sol_values_and_levels(soil_source):
     soil_to_levtype = create_filter("soil_to_levtype_sol")
     pipeline = soil_source | soil_to_levtype
 
-    by_key = {(f.parameter.variable(), get_metadata(f, "levelist")): f for f in pipeline}
+    by_key = {(f.get("parameter.variable"), f.get("vertical.level")): f for f in pipeline}
 
     for _, (generic, level, values) in SOIL_CASES.items():
         field = by_key[(generic, level)]
@@ -123,10 +123,10 @@ def test_levtype_sol_to_soil(generic_soil_source):
         assert len(output_fields[name]) == 1
         field = output_fields[name][0]
         assert np.allclose(field.to_numpy(), values)
-        # levtype/levelist should be stripped from the named representation.
-        # earthkit-data reports a field without a vertical as level type "unknown".
-        assert field.vertical.level_type() == "unknown"
-        assert get_metadata(field, "levelist", default=None) is None
+        # levtype/levelist should be stripped from the named representation
+        # (earthkit-data reports the level type of a field without one as "unknown").
+        assert field.get("vertical.level_type", default=None) == "unknown"
+        assert field.get("vertical.level", default=None) is None
 
 
 def test_soil_round_trip(soil_source):
@@ -163,8 +163,8 @@ def test_levtype_sol_to_soil_round_trip(generic_soil_source):
     assert set(intermediate_fields) == set(SOIL_CASES)
     assert set(output_fields) == {"sot", "vsw"}
 
-    input_by_key = {(f.parameter.variable(), get_metadata(f, "levelist")): f for f in generic_soil_source}
-    output_by_key = {(f.parameter.variable(), get_metadata(f, "levelist")): f for f in pipeline}
+    input_by_key = {(f.get("parameter.variable"), f.get("vertical.level")): f for f in generic_soil_source}
+    output_by_key = {(f.get("parameter.variable"), f.get("vertical.level")): f for f in pipeline}
 
     assert set(input_by_key) == set(output_by_key)
     for key, field in input_by_key.items():
@@ -180,7 +180,7 @@ def test_non_soil_fields_pass_through(mixed_source):
     assert set(output_fields) == {"sot", "vsw", "2t"}
     # The unrelated field is unchanged.
     assert np.allclose(output_fields["2t"][0].to_numpy(), T2M_VALUES)
-    assert output_fields["2t"][0].vertical.level_type() == "unknown"
+    assert output_fields["2t"][0].get("vertical.level_type", default=None) == "unknown"
 
 
 def test_patch_data_request_replaces_named_params():
@@ -216,6 +216,6 @@ def test_patch_data_request_no_soil_params_unchanged():
 
 def test_patch_data_request_no_param_key():
     filter = SoilMapping()
-    request = {"levtype": "sfc"}
+    request = {"vertical.level_type": "sfc"}
 
     assert filter.patch_data_request(dict(request)) == request

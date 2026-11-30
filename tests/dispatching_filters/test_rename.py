@@ -8,10 +8,10 @@
 # nor does it submit to any jurisdiction.
 
 
-import earthkit.data as ekd
 import pandas as pd
 import pytest
 
+from anemoi.transform import Field
 from anemoi.transform.filters import create_filter_by_name as create_filter
 
 
@@ -45,10 +45,11 @@ def test_rename_field(grib_source):
     pipeline = grib_source | rename
 
     for original, result in zip(grib_source, pipeline):
-        assert isinstance(result, ekd.Field)
+        assert isinstance(result, Field)
+        # Renaming 'param' sets the parameter used for naming (labels.param); metadata is untouched.
         if original.parameter.variable() == "z":
-            assert result.parameter.variable() == "geopotential"
+            assert result.get("labels.param") == "geopotential"
         elif original.parameter.variable() == "t":
-            assert result.parameter.variable() == "temperature"
+            assert result.get("labels.param") == "temperature"
         else:
             raise RuntimeError(f"Unexpected param: {original.metadata('param')}")

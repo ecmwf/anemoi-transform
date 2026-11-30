@@ -10,10 +10,10 @@
 
 from collections.abc import Iterator
 
-import earthkit.data as ekd
 import pytest
 
-from anemoi.transform.fields import new_field_from_numpy
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 from anemoi.transform.filters.fields.matching import MatchingFieldsFilter
 from anemoi.transform.filters.fields.matching import MatchingSpec
 
@@ -32,9 +32,9 @@ class AddFields(MatchingFieldsFilter):
         self.return_inputs = return_inputs
         super().__init__()
 
-    def forward_transform(self, a: ekd.Field, b: ekd.Field) -> Iterator[ekd.Field]:
+    def forward_transform(self, a: Field, b: Field) -> Iterator[Field]:
         result = a.values + b.values
-        yield new_field_from_numpy(result, template=a, param="c")
+        yield Field.from_numpy(result, template=a, param="c")
 
 
 def test_matching_spec_initializes_correctly():
@@ -50,12 +50,12 @@ def test_forward_transform_adds_fields():
     b = mock_field(
         **{"parameter.variable": "b", "time.valid_datetime": "2000-01-01T00:00Z", "time.step": 0, "vertical.level": 850}
     )
-    data = ekd.create_fieldlist([a, b])
+    data = FieldList.from_fields([a, b])
 
     f = AddFields(a="a", b="b")
     result = f.forward(data)
     assert len(result) == 1
-    assert isinstance(result[0], ekd.Field)
+    assert isinstance(result[0], Field)
     assert result[0].parameter.variable() == "c"
 
 
@@ -66,13 +66,13 @@ def test_return_inputs():
     b = mock_field(
         **{"parameter.variable": "b", "time.valid_datetime": "2000-01-01T00:00Z", "time.step": 0, "vertical.level": 850}
     )
-    data = ekd.create_fieldlist([a, b])
+    data = FieldList.from_fields([a, b])
 
     f = AddFields(a="a", b="b", return_inputs="all")
     result = f.forward(data)
     assert len(result) == 3
     for i in range(3):
-        assert isinstance(result[i], ekd.Field)
+        assert isinstance(result[i], Field)
     assert {result[i].parameter.variable() for i in range(2)} == {"a", "b"}
     assert result[2].parameter.variable() == "c"
 
@@ -80,7 +80,7 @@ def test_return_inputs():
     result = f.forward(data)
     assert len(result) == 2
     for i in range(2):
-        assert isinstance(result[i], ekd.Field)
+        assert isinstance(result[i], Field)
     assert result[0].parameter.variable() == "a"
     assert result[1].parameter.variable() == "c"
 
@@ -90,7 +90,7 @@ def test_missing_component_raises():
         **{"parameter.variable": "a", "time.valid_datetime": "2000-01-01T00:00Z", "time.step": 0, "vertical.level": 850}
     )
     # Missing 'b'
-    data = ekd.create_fieldlist([a])
+    data = FieldList.from_fields([a])
     f = AddFields(a="a", b="b")
 
     with pytest.raises(ValueError):
@@ -188,7 +188,7 @@ def test_metadata_mismatch_warning(caplog):
     d = mock_field(
         **{"parameter.variable": "d", "time.valid_datetime": "2000-01-01T00:00Z", "time.step": 0, "vertical.level": 850}
     )
-    data = ekd.create_fieldlist([c, d])
+    data = FieldList.from_fields([c, d])
 
     f = AddFields(a="a", b="b")
 
@@ -221,5 +221,5 @@ def test_matching_spec_param_is_deprecated_alias():
 
     a = mock_field(**{"parameter.variable": "a", "time.valid_datetime": "2000-01-01T00:00Z", "vertical.level": 850})
     b = mock_field(**{"parameter.variable": "b", "time.valid_datetime": "2000-01-01T00:00Z", "vertical.level": 850})
-    result = AddFieldsParam(a="a", b="b").forward(ekd.create_fieldlist([a, b]))
+    result = AddFieldsParam(a="a", b="b").forward(FieldList.from_fields([a, b]))
     assert [f.parameter.variable() for f in result] == ["c"]

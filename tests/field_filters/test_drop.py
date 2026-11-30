@@ -15,8 +15,8 @@ from anemoi.transform.filters import create_filter_by_name as create_filter
 from ..utils import collect_fields_by_param
 
 INPUT_METADATA = {
-    "geography.distinct_latitudes": [10.0, 0.0, -10.0],
-    "geography.distinct_longitudes": [20.0],
+    "geography.latitudes": [10.0, 0.0, -10.0],
+    "geography.longitudes": [20.0, 30.0, 40.0],
     "time.valid_datetime": "2018-08-01T12:00:00Z",
 }
 
@@ -71,8 +71,8 @@ def test_drop_by_levelist(source):
     assert len(output_fields["t"]) == 1
     assert len(output_fields["z"]) == 1
 
-    assert output_fields["t"][0].vertical.level() == 850
-    assert output_fields["z"][0].vertical.level() == 850
+    assert output_fields["t"][0].get("vertical.level") == 850
+    assert output_fields["z"][0].get("vertical.level") == 850
 
 
 def test_drop_by_param_and_levelist(source):
@@ -86,7 +86,7 @@ def test_drop_by_param_and_levelist(source):
     assert len(output_fields["t"]) == 1
     assert len(output_fields["z"]) == 2
 
-    assert output_fields["t"][0].vertical.level() == 500
+    assert output_fields["t"][0].get("vertical.level") == 500
 
 
 def test_drop_preserves_values(source):
@@ -96,7 +96,7 @@ def test_drop_preserves_values(source):
     output_fields = collect_fields_by_param(pipeline)
 
     for field in output_fields["z"]:
-        level = field.vertical.level()
+        level = field.get("vertical.level")
         if level == 500:
             np.testing.assert_array_equal(field.to_numpy(flatten=True), MOCK_VALUES * 3)
         elif level == 850:

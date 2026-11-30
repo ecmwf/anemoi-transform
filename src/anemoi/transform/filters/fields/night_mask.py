@@ -13,7 +13,6 @@ import datetime
 import earthkit.data as ekd
 import numpy as np
 from anemoi.utils.dates import frequency_to_timedelta
-from earthkit.data.utils.dates import to_datetime
 
 from anemoi.transform.filter import SingleFieldFilter
 from anemoi.transform.filters.fields import filter_registry
@@ -73,7 +72,7 @@ class NightMask(SingleFieldFilter):
         self._cache: dict[tuple, np.ndarray] = {}
 
     def forward_select(self) -> dict:
-        return {"param": self._variables}
+        return {"parameter.variable": self._variables}
 
     def _is_dark(self, lat: np.ndarray, lon: np.ndarray, date: datetime.datetime) -> np.ndarray:
         """Return where the insolation is not positive at ``date``, caching the latest dates."""
@@ -82,15 +81,14 @@ class NightMask(SingleFieldFilter):
             if len(self._cache) >= _CACHE_SIZE:  # dates mostly advance in time: drop the oldest
                 self._cache.pop(next(iter(self._cache)))
             request = dict(latitudes=lat, longitudes=lon, date=[date], param=["insolation"])
-            insolation = ekd.from_source("forcings", **request)[0]
+            insolation = ekd.from_source("forcings", **request).to_fieldlist()[0]
             self._cache[key] = insolation.to_numpy(dtype=np.float32, flatten=True) <= 0
         return self._cache[key]
 
     def forward_transform(self, field: ekd.Field) -> ekd.Field:
         values = field.to_numpy()
-        date = to_datetime(field.metadata("valid_datetime"))
-        latlon = field.to_latlon(flatten=True)
-        lat, lon = np.asarray(latlon["lat"]), np.asarray(latlon["lon"])
+        date = field.time.valid_datetime()
+        lat, lon = (np.asarray(x) for x in field.geography.latlons(flatten=True))
 
         night = self._is_dark(lat, lon, date) & self._is_dark(lat, lon, date - self._period)
         masked = np.where(night.reshape(values.shape), np.zeros((), dtype=values.dtype), values)

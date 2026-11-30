@@ -27,20 +27,19 @@ def _fields(date: datetime.datetime, **params: float) -> ekd.FieldList:
     return ekd.from_source(
         "list-of-dicts",
         [
-            dict(
-                values=np.full(4, value, dtype=np.float32),
-                latitudes=LAT,
-                longitudes=LON,
-                valid_datetime=date.isoformat(),
-                param=param,
-            )
+            {
+                "data": {"values": np.full(4, value, dtype=np.float32)},
+                "geography": {"latitudes": LAT, "longitudes": LON},
+                "time": {"valid_datetime": date},
+                "parameter": {"variable": param},
+            }
             for param, value in params.items()
         ],
-    )
+    ).to_fieldlist()
 
 
 def _by_param(fields: ekd.FieldList) -> dict[str, np.ndarray]:
-    return {f.metadata("param"): f.to_numpy() for f in fields}
+    return {f.parameter.variable(): f.to_numpy() for f in fields}
 
 
 def _fake_insolation(table: dict[datetime.datetime, list[float]]):

@@ -20,6 +20,7 @@ import logging
 from typing import Any
 
 from anemoi.transform.fields import ensure_earthkit
+from anemoi.transform.metadata import is_computed_forcing
 
 LOG = logging.getLogger(__name__)
 
@@ -139,3 +140,36 @@ def grib_handle(field: Any) -> Any:
             return handle
 
     raise ValueError(f"Field is not backed by a GRIB message: {field}")
+
+
+def grib_message(field: Any) -> Any:
+    """Return the GRIB message behind a field, also after filters changed it, or None for fields not from GRIB.
+
+    Filters (``set()``) mask the single raw GRIB keys of a field; the message
+    behind it still has them.
+
+    Parameters
+    ----------
+    field : Field
+        The (wrapped or raw) field.
+
+    Returns
+    -------
+    Any
+        The GRIB message, or None for fields not backed by one (e.g. xarray
+        fields, computed forcings).
+
+    Raises
+    ------
+    RuntimeError
+        If earthkit-data no longer has the accessor, rather than silently
+        reading no GRIB keys.
+    """
+    raw = ensure_earthkit(field)
+    # Private, but earthkit-data has no public route to the GRIB keys that set() masked: its GRIB encoder uses it too
+    get_grib = getattr(raw, "_get_grib", None)
+    if get_grib is not None:
+        return get_grib()
+    if raw.get(collections="metadata.ls") and not is_computed_forcing(raw):
+        raise RuntimeError(f"earthkit-data has no Field._get_grib(): cannot read the GRIB keys of {raw}")
+    return None

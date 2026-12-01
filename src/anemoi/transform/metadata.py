@@ -61,8 +61,11 @@ _LEVTYPE_TO_LEVEL_TYPE: dict[str, str] = {
 # vertical coordinates (mean sea, entire atmosphere, ...) are all MARS ``sfc``.
 LEVEL_TYPE_TO_LEVTYPE: dict[str, str] = {
     **{v: k for k, v in _LEVTYPE_TO_LEVEL_TYPE.items()},
+    "depth_below_land_layer": "sfc",
     "depth_below_land_level": "sfc",
     "height_above_ground_level": "sfc",
+    "mean_sea": "sfc",
+    "entire_atmosphere": "sfc",
 }
 
 # Sentinel so that None can be passed as a default.

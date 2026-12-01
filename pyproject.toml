@@ -41,6 +41,7 @@ dependencies = [
   "healpy",
   "pandas<3",
   "pint",
+  "pydantic>=2",
   # https://github.com/ecmwf/anemoi-transform/issues/345
   "pyproj<3.8",
 ]

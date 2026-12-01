@@ -13,12 +13,11 @@ from typing import Any, Callable, TypeAlias, TypeVar
 
 import pandas as pd
 
-from anemoi.transform.fields import EarthkitFieldList, FieldList
+from anemoi.transform.fields import FieldList
 
 T = TypeVar("T", bound="Transform")
 
-# EarthkitFieldList is accepted until callers use the wrappers.
-DataContainer: TypeAlias = FieldList | EarthkitFieldList | pd.DataFrame
+DataContainer: TypeAlias = FieldList | pd.DataFrame
 
 
 class _TransformMetaClass(ABCMeta):

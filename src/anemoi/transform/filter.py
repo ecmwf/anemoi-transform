@@ -8,43 +8,24 @@
 # nor does it submit to any jurisdiction.
 
 
-import functools
 import logging
 from abc import abstractmethod
 from collections.abc import Callable
 from functools import singledispatchmethod
 from typing import Any
 
-import numpy as np
 import pandas as pd
 
-from anemoi.transform.fields import EarthkitFieldList, Field, FieldList, FieldSelection, ensure_anemoi, ensure_earthkit
+from anemoi.transform.fields import Field, FieldList, FieldSelection
 from anemoi.transform.transform import Transform
 
 LOG = logging.getLogger(__name__)
 
 
-def _accept_earthkit(method: Callable) -> Callable:
-    """Deprecated: let a filter take a raw earthkit-data fieldlist, and give one back."""
-
-    @functools.wraps(method)
-    def wrapper(self: Any, data: Any, *args: Any, **kwargs: Any) -> Any:
-        if not isinstance(data, EarthkitFieldList):
-            return method(self, data, *args, **kwargs)
-        result = method(self, ensure_anemoi(data), *args, **kwargs)
-        return ensure_earthkit(result) if isinstance(result, FieldList) else result
-
-    return wrapper
-
-
 class Filter(Transform):
     """A filter transform that processes field data."""
 
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        for name in ("forward", "backward"):
-            if callable(cls.__dict__.get(name)):
-                setattr(cls, name, _accept_earthkit(cls.__dict__[name]))
+    pass
 
 
 class DispatchingFilter(Transform):
@@ -80,12 +61,6 @@ class DispatchingFilter(Transform):
         return self.forward_fields(data)
 
     @forward.register
-    def _(self, data: EarthkitFieldList) -> EarthkitFieldList:
-        # Deprecated: raw earthkit-data fieldlists are accepted until callers use the wrappers.
-        result = self.forward_fields(ensure_anemoi(data))
-        return ensure_earthkit(result) if isinstance(result, FieldList) else result
-
-    @forward.register
     def _(self, data: pd.DataFrame) -> pd.DataFrame:
         return self.forward_tabular(data)
 
@@ -105,12 +80,6 @@ class DispatchingFilter(Transform):
     @backward.register
     def _(self, data: FieldList) -> FieldList:
         return self.backward_fields(data)
-
-    @backward.register
-    def _(self, data: EarthkitFieldList) -> EarthkitFieldList:
-        # Deprecated: raw earthkit-data fieldlists are accepted until callers use the wrappers.
-        result = self.backward_fields(ensure_anemoi(data))
-        return ensure_earthkit(result) if isinstance(result, FieldList) else result
 
     @backward.register
     def _(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -185,10 +154,6 @@ class SingleFieldFilter(Filter):
     def backward_transform(self, field: Field) -> Field:
         """Apply the backward transformation to a field."""
         raise NotImplementedError("Field backward transform not implemented.")
-
-    def new_field_from_numpy(self, array: np.ndarray, *, template: Field, **metadata: Any) -> Field:
-        """Deprecated: use :meth:`anemoi.transform.Field.from_numpy`."""
-        return Field.from_numpy(array, template=template, **metadata)
 
     def _validate_inputs(self) -> None:
         if not self.required_inputs:

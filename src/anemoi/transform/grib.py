@@ -173,3 +173,65 @@ def grib_message(field: Any) -> Any:
     if raw.get(collections="metadata.ls") and not is_computed_forcing(raw):
         raise RuntimeError(f"earthkit-data has no Field._get_grib(): cannot read the GRIB keys of {raw}")
     return None
+
+
+def grib_key(field: Any, key: str) -> Any:
+    """Return a raw GRIB key, from the field's GRIB message when filters mask the single key.
+
+    Parameters
+    ----------
+    field : Field
+        The (wrapped or raw) field.
+    key : str
+        The GRIB key (e.g. ``"stepTypeForConversion"``).
+
+    Returns
+    -------
+    Any
+        The value, or None if the field has no such key.
+    """
+    value = field.get(f"metadata.{key}", default=None)
+    if value is None and (grib := grib_message(field)) is not None:
+        value = grib.get(key, default=None)
+    return value
+
+
+def raw_key(field: Any, key: str, collection: str) -> Any:
+    """Return a raw GRIB key, from the ``metadata.<collection>`` namespace when filters mask the single key.
+
+    Parameters
+    ----------
+    field : Field
+        The (wrapped or raw) field.
+    key : str
+        The GRIB key (e.g. ``"paramId"``).
+    collection : str
+        The eccodes namespace holding the key (e.g. ``"parameter"``, ``"time"``).
+
+    Returns
+    -------
+    Any
+        The value, or None if the field has no such key.
+    """
+    value = field.get(f"metadata.{key}", default=None)
+    if value is None:
+        value = (field.get(collections=f"metadata.{collection}") or {}).get(key)
+    return value
+
+
+def grib_level_type(grib: Any) -> Any:
+    """Return the earthkit-data level type decoded from a GRIB message.
+
+    Parameters
+    ----------
+    grib : Any
+        The GRIB message (see :func:`grib_message`).
+
+    Returns
+    -------
+    Any
+        The level type of the message's vertical component.
+    """
+    from earthkit.data.field.grib.vertical import GribVerticalBuilder
+
+    return GribVerticalBuilder.build(grib).component.level_type()

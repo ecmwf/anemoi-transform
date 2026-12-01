@@ -17,8 +17,8 @@ from anemoi.transform.filters import create_filter_by_name as create_filter
 from ..utils import collect_fields_by_param
 
 INPUT_METADATA = {
-    "geography.distinct_latitudes": [10.0, 0.0, -10.0],
-    "geography.distinct_longitudes": [20.0],
+    "geography.latitudes": [10.0, 0.0, -10.0],
+    "geography.longitudes": [20.0, 30.0, 40.0],
     "time.valid_datetime": "2018-08-01T12:00:00Z",
 }
 

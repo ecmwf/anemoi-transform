@@ -40,6 +40,7 @@ dependencies = [
   "earthkit-meteo>=1",
   "healpy",
   "pandas<3",
+  "pint",
   # https://github.com/ecmwf/anemoi-transform/issues/345
   "pyproj<3.8",
 ]
@@ -86,6 +87,7 @@ disable_error_code = [ "import-untyped" ]
 strict = false
 
 [tool.pytest]
+ini_options.pythonpath = [ "tests" ]
 ini_options.addopts = "-n logical --maxprocesses=16"
 
 [tool.pydocstringformatter]

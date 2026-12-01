@@ -7,11 +7,12 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-import earthkit.data as ekd
 import numpy as np
 import pytest
 from anemoi.utils.testing import skip_if_offline
 
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 from anemoi.transform.filters import create_filter_by_name as create_filter
 
 from ..utils import SelectAndAddFieldSource
@@ -84,9 +85,9 @@ AB_coefficients = {
 @pytest.fixture
 def relative_humidity_source(test_source):
     HEIGHT_LEVEL_RELATIVE_HUMIDITY_SPEC = [
-        {"parameter.variable": "2r", "data.values": R2M_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "sp", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "2t", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2r", "parameter.units": "%", "data.values": R2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "sp", "parameter.units": "Pa", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2t", "parameter.units": "K", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
     ]
     for level, values in T_VALUES.items():
         HEIGHT_LEVEL_RELATIVE_HUMIDITY_SPEC.append(
@@ -114,9 +115,9 @@ def relative_humidity_source(test_source):
 @pytest.fixture
 def specific_humidity_source(test_source):
     HEIGHT_LEVEL_SPECIFIC_HUMIDITY_SPEC = [
-        {"parameter.variable": "2sh", "data.values": Q2M_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "sp", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "2t", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2sh", "parameter.units": "kg kg**-1", "data.values": Q2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "sp", "parameter.units": "Pa", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2t", "parameter.units": "K", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
     ]
     for level, values in T_VALUES.items():
         HEIGHT_LEVEL_SPECIFIC_HUMIDITY_SPEC.append(
@@ -146,9 +147,9 @@ def specific_humidity_source_descending_levels(test_source):
     # As specific_humidity_source, but with the model level fields supplied in
     # descending level order, so that the filter has to sort them itself.
     HEIGHT_LEVEL_SPECIFIC_HUMIDITY_SPEC = [
-        {"parameter.variable": "2sh", "data.values": Q2M_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "sp", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "2t", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2sh", "parameter.units": "kg kg**-1", "data.values": Q2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "sp", "parameter.units": "Pa", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2t", "parameter.units": "K", "data.values": T2M_VALUES, **MOCK_FIELD_METADATA},
     ]
     for level, values in sorted(T_VALUES.items(), reverse=True):
         HEIGHT_LEVEL_SPECIFIC_HUMIDITY_SPEC.append(
@@ -176,8 +177,8 @@ def specific_humidity_source_descending_levels(test_source):
 @pytest.fixture
 def dewpoint_temperature_source(test_source):
     HEIGHT_LEVEL_DEWPOINT_TEMPERATURE_SPEC = [
-        {"parameter.variable": "2d", "data.values": D2M_VALUES, **MOCK_FIELD_METADATA},
-        {"parameter.variable": "sp", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "2d", "parameter.units": "K", "data.values": D2M_VALUES, **MOCK_FIELD_METADATA},
+        {"parameter.variable": "sp", "parameter.units": "Pa", "data.values": SP_VALUES, **MOCK_FIELD_METADATA},
     ]
     for level, values in T_VALUES.items():
         HEIGHT_LEVEL_DEWPOINT_TEMPERATURE_SPEC.append(
@@ -372,10 +373,10 @@ def test_relative_humidity_to_specific_humidity_from_file(test_source):
 
     template_field = source.ds.sel(**{"parameter.variable": "2d"})[0]
 
-    from anemoi.transform.fields import new_field_from_numpy
-
-    new_field = new_field_from_numpy(input_relative_humidity, template=template_field, param="2r")
-    source.ds = ekd.create_fieldlist(list(source.ds) + [new_field])
+    new_field = Field.from_numpy(
+        input_relative_humidity, template=template_field, **{"parameter.variable": "2r", "parameter.units": "%"}
+    )
+    source.ds = FieldList.from_fields(list(source.ds) + [new_field])
 
     r_to_q_height = create_filter(
         "r_to_q_height",
@@ -624,10 +625,8 @@ def test_dewpoint_to_specific_humidity_from_file(test_source):
     template_field = source.ds.sel(**{"parameter.variable": "2d"})[0]
     ds = source.ds.sel(**{"parameter.variable": ["2sh", "2t", "sp", "q", "t"]})
 
-    from anemoi.transform.fields import new_field_from_numpy
-
-    new_field = new_field_from_numpy(input_dewpoint_temperature, template=template_field, param="2d")
-    ds = ekd.create_fieldlist(list(ds) + [new_field])
+    new_field = Field.from_numpy(input_dewpoint_temperature, template=template_field, param="2d")
+    ds = FieldList.from_fields(list(ds) + [new_field])
     source.ds = ds
 
     d_to_q_height = create_filter(

@@ -10,12 +10,10 @@
 
 import logging
 
-import earthkit.data as ekd
 import tqdm
 
-from anemoi.transform.fields import new_field_from_latitudes_longitudes
-from anemoi.transform.fields import new_field_from_numpy
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 from anemoi.transform.filter import Filter
 from anemoi.transform.filters.fields import filter_registry
 
@@ -72,17 +70,17 @@ class RemoveNaNs(Filter):
         self._latitudes = None
         self._longitudes = None
 
-    def forward(self, fields: ekd.FieldList) -> ekd.FieldList:
+    def forward(self, fields: FieldList) -> FieldList:
         """Mask out NaNs in the fields.
 
         Parameters
         ----------
-        fields : ekd.FieldList
+        fields : FieldList
             List of fields to be processed.
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             List of fields with NaNs masked out.
         """
         import numpy as np
@@ -108,11 +106,11 @@ class RemoveNaNs(Filter):
         for field in tqdm.tqdm(fields, desc="Remove NaNs"):
             data = field.to_numpy(flatten=True)
             result.append(
-                new_field_from_latitudes_longitudes(
-                    new_field_from_numpy(data[self._mask], template=field),
+                Field.from_latitudes_longitudes(
+                    Field.from_numpy(data[self._mask], template=field),
                     latitudes=self._latitudes,
                     longitudes=self._longitudes,
                 )
             )
 
-        return new_fieldlist_from_list(result)
+        return FieldList.from_fields(result)

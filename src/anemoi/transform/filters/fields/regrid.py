@@ -11,13 +11,11 @@
 import logging
 from typing import Any
 
-import earthkit.data as ekd
 import numpy as np
 import tqdm
 
-from anemoi.transform.fields import new_field_from_latitudes_longitudes
-from anemoi.transform.fields import new_field_from_numpy
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform import Field
+from anemoi.transform import FieldList
 from anemoi.transform.filter import Filter
 from anemoi.transform.filters.fields import filter_registry
 
@@ -46,12 +44,12 @@ def as_gridspec(grid: str | dict[str, Any] | None) -> dict[str, Any] | None:
     return grid
 
 
-def as_griddata(grid: str | ekd.Field | dict[str, Any] | None) -> dict[str, Any] | None:
+def as_griddata(grid: str | Field | dict[str, Any] | None) -> dict[str, Any] | None:
     """Convert grid data to a dictionary format.
 
     Parameters
     ----------
-    grid : str | ekd.Field | dict[str, Any] | None
+    grid : str | Field | dict[str, Any] | None
         The grid data.
 
     Returns
@@ -62,7 +60,7 @@ def as_griddata(grid: str | ekd.Field | dict[str, Any] | None) -> dict[str, Any]
     if grid is None:
         return None
 
-    if isinstance(grid, ekd.Field):
+    if isinstance(grid, Field):
         lat, lon = grid.geography.latlons(flatten=True)
         return dict(latitudes=lat, longitudes=lon)
 
@@ -169,17 +167,17 @@ class RegridFilter(Filter):
             in_grid=in_grid, out_grid=out_grid, method=method, matrix=matrix, mask=mask, check=check
         )
 
-    def forward(self, data: ekd.FieldList) -> ekd.FieldList:
+    def forward(self, data: FieldList) -> FieldList:
         """Apply the forward regridding transformation.
 
         Parameters
         ----------
-        data : ekd.FieldList
+        data : FieldList
             The input data to be transformed.
 
         Returns
         -------
-        ekd.FieldList
+        FieldList
             The transformed data.
         """
 
@@ -203,7 +201,7 @@ class RegridFilter(Filter):
         for field in tqdm.tqdm(data, desc="Regridding"):
             result.append(self.interpolator(field))
 
-        return new_fieldlist_from_list(result)
+        return FieldList.from_fields(result)
 
 
 class EarthkitRegrid:
@@ -228,7 +226,7 @@ class EarthkitRegrid:
         if check:
             LOG.warning("Check is not supported by EarthkitRegrid")
 
-    def __call__(self, field: Any) -> ekd.Field:
+    def __call__(self, field: Any) -> Field:
         """Interpolate the field data.
 
         Parameters
@@ -238,7 +236,7 @@ class EarthkitRegrid:
 
         Returns
         -------
-        ekd.Field
+        Field
             The interpolated field.
         """
         from earthkit.geo.grids.array import regrid
@@ -252,8 +250,8 @@ class EarthkitRegrid:
         # regrid returns (data, grid_spec)
         regrid_data, _ = regrid_result
 
-        return new_field_from_latitudes_longitudes(
-            new_field_from_numpy(
+        return Field.from_latitudes_longitudes(
+            Field.from_numpy(
                 regrid_data,
                 template=field,
             ),
@@ -291,17 +289,17 @@ class MIRMatrix:
             latitudes=loaded["out_latitudes"], longitudes=loaded["out_longitudes"]
         )
 
-    def __call__(self, field: ekd.Field) -> ekd.Field:
+    def __call__(self, field: Field) -> Field:
         """Interpolate the field data using the regrid matrix.
 
         Parameters
         ----------
-        field : ekd.Field
+        field : Field
             The field to be interpolated.
 
         Returns
         -------
-        ekd.Field
+        Field
             The interpolated field.
         """
         if self.check:
@@ -311,7 +309,7 @@ class MIRMatrix:
         data = field.to_numpy(flatten=True)
         data = self.matrix @ data
 
-        return new_field_from_latitudes_longitudes(new_field_from_numpy(data, template=field), **self.out_grid)
+        return Field.from_latitudes_longitudes(Field.from_numpy(data, template=field), **self.out_grid)
 
 
 class ScipyKDTreeNearestNeighbours:
@@ -345,7 +343,7 @@ class ScipyKDTreeNearestNeighbours:
         if check:
             LOG.warning("Check is not supported by ScipyKDTreeNearestNeighbours")
 
-    def __call__(self, field: Any) -> ekd.Field:
+    def __call__(self, field: Any) -> Field:
         """Interpolate the field data using nearest neighbours.
 
         Parameters
@@ -355,7 +353,7 @@ class ScipyKDTreeNearestNeighbours:
 
         Returns
         -------
-        ekd.Field
+        Field
             The interpolated field.
         """
         if self.in_grid is None:
@@ -380,7 +378,7 @@ class ScipyKDTreeNearestNeighbours:
         assert data.shape == self.in_grid["longitudes"].shape, (data.shape, self.in_grid["longitudes"].shape)
 
         data = data[..., self.nearest_grid_points]
-        return new_field_from_latitudes_longitudes(new_field_from_numpy(data, template=field), **self.out_grid)
+        return Field.from_latitudes_longitudes(Field.from_numpy(data, template=field), **self.out_grid)
 
 
 class MaskedRegrid:
@@ -403,7 +401,7 @@ class MaskedRegrid:
 
         self.mask = np.load(mask)["mask"]
 
-    def __call__(self, field: ekd.Field) -> ekd.Field:
+    def __call__(self, field: Field) -> Field:
         """Regrid the field data using the mask.
 
         Parameters
@@ -413,7 +411,7 @@ class MaskedRegrid:
 
         Returns
         -------
-        ekd.Field
+        Field
             The regridded field.
         """
 
@@ -426,8 +424,10 @@ class MaskedRegrid:
             self.out_latitudes = in_latitudes[self.mask]
             self.out_longitudes = in_longitudes[self.mask]
 
-        return new_field_from_latitudes_longitudes(
-            new_field_from_numpy(data, template=field), latitudes=self.out_latitudes, longitudes=self.out_longitudes
+        return Field.from_latitudes_longitudes(
+            Field.from_numpy(data, template=field),
+            latitudes=self.out_latitudes,
+            longitudes=self.out_longitudes,
         )
 
 

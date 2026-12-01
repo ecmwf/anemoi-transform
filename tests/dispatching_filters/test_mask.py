@@ -48,21 +48,17 @@ def field_source(test_source):
 
 @pytest.fixture()
 def ekd_from_source():
-    def side_effect(source_type, path):
+    def side_effect(source, path):
         mock_field = mock.Mock()
-        if source_type != "file":
-            raise ValueError("Invalid source type")
         # mask expected to be flattened
         mask = MASK_VALUES[path].copy().flatten()
         mock_field.to_numpy.return_value = mask
-        # Return a mock that supports .to_fieldlist()[0]
-        mock_source = mock.Mock()
-        mock_fieldlist = mock.Mock()
-        mock_fieldlist.__getitem__ = mock.Mock(return_value=mock_field)
-        mock_source.to_fieldlist.return_value = mock_fieldlist
-        return mock_source
+        # Return a mock that supports [0]
+        mock_fieldlist = mock.MagicMock()
+        mock_fieldlist.__getitem__.return_value = mock_field
+        return mock_fieldlist
 
-    with mock.patch("anemoi.transform.filters.fields.apply_mask.ekd.from_source", autospec=True) as mock_fn:
+    with mock.patch("anemoi.transform.filters.fields.apply_mask.FieldList.from_source") as mock_fn:
         mock_fn.side_effect = side_effect
         yield mock_fn
 

@@ -16,6 +16,7 @@ except ImportError:  # pragma: no cover
     __version__ = "999"
 
 
+from . import units  # noqa: F401  installs the conditional earthkit "(0 - 1)" units work-around
 from .fields import Field, FieldList
 
 __all__ = ["Field", "FieldList", "__version__"]

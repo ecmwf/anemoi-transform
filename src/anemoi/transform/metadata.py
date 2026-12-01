@@ -43,6 +43,7 @@ _LEVTYPE_TO_LEVEL_TYPE: dict[str, str] = {
     "ml": "hybrid",
     "pv": "potential_vorticity",
     "pt": "potential_temperature",
+    "sol": "soil_layer",
 }
 
 # earthkit-data level type name -> MARS levtype. MARS files some other level types under "sfc" too.

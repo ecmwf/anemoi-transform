@@ -12,9 +12,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Hashable
 
-import earthkit.data as ekd
-
-from anemoi.transform.fields import new_field_from_numpy, new_fieldlist_from_list
+from anemoi.transform import Field, FieldList
 from anemoi.transform.filter import Filter
 from anemoi.transform.filters.fields import filter_registry
 from anemoi.transform.grouping import grouping_dict_all
@@ -70,18 +68,18 @@ class Sum(Filter):
         self.output = output
         self.ignore_level = ignore_level
 
-    def forward(self, fields: ekd.FieldList) -> ekd.FieldList:
+    def forward(self, fields: FieldList) -> FieldList:
         """Computes the sum over a set of variables.
 
         Args:
             fields (List[Any]): The list of input fields.
 
         Returns:
-            ekd.FieldList: The resulting FieldArray with summed fields.
+            FieldList: The resulting FieldArray with summed fields.
         """
         result = []
 
-        needed_fields: dict[tuple[Hashable, ...], dict[str, ekd.Field]] = defaultdict(dict)
+        needed_fields: dict[tuple[Hashable, ...], dict[str, Field]] = defaultdict(dict)
 
         for f in fields:
             key = grouping_dict_all(f)
@@ -113,9 +111,16 @@ class Sum(Filter):
                     s = c
                 else:
                     s += c
-            result.append(new_field_from_numpy(s, template=values[list(values.keys())[0]], param=self.output))
 
-        return new_fieldlist_from_list(result)
+            result.append(
+                Field.from_numpy(
+                    s,
+                    template=values[list(values.keys())[0]],
+                    parameter={"variable": self.output},
+                )
+            )
 
-    def backward(self, data: ekd.FieldList) -> ekd.FieldList:
+        return FieldList.from_fields(result)
+
+    def backward(self, data: FieldList) -> FieldList:
         raise NotImplementedError("Sum filter is not reversible")

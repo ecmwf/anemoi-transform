@@ -12,6 +12,7 @@
 import datetime
 import functools
 import logging
+import threading
 import types
 import warnings
 from abc import ABC, abstractmethod
@@ -26,11 +27,31 @@ from earthkit.data import FieldList as _EkdFieldList
 
 from anemoi.transform import _earthkit_fixes  # noqa: F401
 from anemoi.transform.metadata import key_to_component, mars_keys, mars_to_component, mars_value_to_component
+from anemoi.transform.units import Units
 
 LOG = logging.getLogger(__name__)
 
 # Sentinel returned by a Flavour when it has no value for a given metadata key.
 MISSING_METADATA = object()
+
+# Variable names for which a "missing units" warning has already been issued,
+# so :meth:`Field.check_units` warns at most once per variable name (guarded by
+# a lock, see the thread-safe-globals convention).
+_MISSING_UNITS_WARNED: set[str | None] = set()
+_MISSING_UNITS_WARNED_LOCK = threading.Lock()
+
+
+def _warn_missing_units_once(name: str | None) -> None:
+    """Warn once per variable name that a field carries no units to check."""
+    with _MISSING_UNITS_WARNED_LOCK:
+        if name in _MISSING_UNITS_WARNED:
+            return
+        _MISSING_UNITS_WARNED.add(name)
+    warnings.warn(
+        f"Field {name!r} has no units ('parameter.units'); skipping units check",
+        stacklevel=3,
+    )
+
 
 EarthkitField = _EkdField
 EarthkitFieldList = _EkdFieldList
@@ -301,7 +322,37 @@ class _FieldListWrapper(_Wrapper):
 
 
 class FieldAPI:
-    """Constructors for :class:`Field`."""
+    """Constructors and helpers for :class:`Field`."""
+
+    def check_units(self, expected: str) -> None:
+        """Check that the field's units match ``expected``.
+
+        The field's declared units (``parameter.units``) are compared with
+        ``expected`` in their canonical form (see
+        :class:`anemoi.transform.units.Units`), so equivalent spellings
+        (e.g. ``"m/s"`` and ``"m s**-1"``) are accepted.
+
+        A field with no declared units cannot be checked: a warning is issued
+        once per variable name (see :func:`_warn_missing_units_once`) and the
+        check passes. Declared units that differ from ``expected`` raise a
+        :class:`ValueError`.
+
+        Parameters
+        ----------
+        expected : str
+            The units the field is expected to carry, in any spelling.
+
+        Raises
+        ------
+        ValueError
+            If the field has declared units that differ from ``expected``.
+        """
+        units = self.get("parameter.units", default=None)
+        if units is None:
+            _warn_missing_units_once(self.get("parameter.variable", default=None))
+            return
+        if Units(units) != expected:
+            raise ValueError(f"Field {self}: expected units {expected!r}, got {units!r}")
 
     @classmethod
     def from_components(cls, **kwargs: Any) -> "Field":

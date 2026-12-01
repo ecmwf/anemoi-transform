@@ -36,6 +36,13 @@ _MARS_TO_COMPONENT: dict[str, str] = {
 # earthkit-data component key -> MARS-style metadata key.
 _COMPONENT_TO_MARS: dict[str, str] = {v: k for k, v in _MARS_TO_COMPONENT.items()}
 
+# Alternative spellings of MARS-style keys, accepted on input only (so the
+# component -> MARS mapping above stays one-to-one).
+_MARS_ALIASES: dict[str, str] = {
+    "shortName": "param",
+    "level": "levelist",
+}
+
 # MARS levtype -> earthkit-data level type name.
 _LEVTYPE_TO_LEVEL_TYPE: dict[str, str] = {
     "sfc": "surface",
@@ -50,6 +57,8 @@ _LEVTYPE_TO_LEVEL_TYPE: dict[str, str] = {
 # NB the keys must be earthkit-data level type *names*: get_level_type() silently
 # registers unknown names instead of raising, so a typo here would simply never
 # match. test_variable_level_type_mapping_keys_are_known guards against that.
+# earthkit-data level type -> MARS ``levtype``. Many-to-one: single-level
+# vertical coordinates (mean sea, entire atmosphere, ...) are all MARS ``sfc``.
 LEVEL_TYPE_TO_LEVTYPE: dict[str, str] = {
     **{v: k for k, v in _LEVTYPE_TO_LEVEL_TYPE.items()},
     "depth_below_land_level": "sfc",
@@ -58,6 +67,12 @@ LEVEL_TYPE_TO_LEVTYPE: dict[str, str] = {
 
 # Sentinel so that None can be passed as a default.
 _RAISE = object()
+
+# Label holding the parameter name given by a ``rename`` of ``param``. The
+# underlying metadata (and so the MARS request) keeps the source parameter;
+# naming templates use the renamed one for ``{param}`` (so a renamed field
+# keeps its level in its name, e.g. ``temperature_500``).
+RENAMED_PARAM_LABEL = "labels.param"
 
 # earthkit-data namespace for arbitrary, non-standard metadata.
 LABELS_NAMESPACE = "labels"
@@ -83,6 +98,7 @@ def mars_to_component(key: str, default: Any = _RAISE) -> Any:
     KeyError
         If the key is unknown and no default was given.
     """
+    key = _MARS_ALIASES.get(key, key)
     if key in _MARS_TO_COMPONENT:
         return _MARS_TO_COMPONENT[key]
     if default is _RAISE:

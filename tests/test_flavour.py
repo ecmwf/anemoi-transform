@@ -10,6 +10,7 @@
 import earthkit.data as ekd
 import pytest
 
+from anemoi.transform.fields import _unwrap_field
 from anemoi.transform.flavour import RuleBasedFlavour
 from anemoi.transform.variables import Variable
 
@@ -75,7 +76,7 @@ def test_flavour_non_matching_rule_leaves_field_unchanged(sample_field):
     flavour = RuleBasedFlavour([[{"levtype": "pl"}, {"param": "nope"}]])
     flavoured = flavour.apply(sample_field)
 
-    assert flavoured is sample_field
+    assert _unwrap_field(flavoured) is sample_field
     assert flavoured.parameter.variable() == "2t"
 
 
@@ -125,19 +126,20 @@ def test_flavour_matches_mars_keys_on_non_grib_field(non_grib_field):
 def test_flavour_non_matching_mars_key_on_non_grib_field(non_grib_field):
     """A rule that does not match leaves the field untouched."""
     flavour = RuleBasedFlavour([[{"param": "not-2t"}, {"levelist": None}]])
-    assert flavour.apply(non_grib_field) is non_grib_field
+    assert _unwrap_field(flavour.apply(non_grib_field)) is non_grib_field
 
 
 def test_flavour_warns_once_per_unresolvable_key(sample_fieldlist, caplog):
     """A rule key that cannot be resolved logs a warning once, not once per field.
 
-    Modifying a GRIB field drops its raw GRIB keys, so a rule on ``shortName`` silently stops matching.
+    Modifying a GRIB field drops its raw GRIB keys, so a rule on ``paramId`` silently stops matching.
+    (``shortName`` is not used here: it is an alias of ``param``, so it still resolves.)
     """
     modified = [f.set({"parameter.variable": f.parameter.variable()}) for f in sample_fieldlist]
-    flavour = RuleBasedFlavour([[{"shortName": "2t"}, {"levelist": None}]])
+    flavour = RuleBasedFlavour([[{"paramId": 167}, {"levelist": None}]])
 
     with caplog.at_level("WARNING", logger="anemoi.transform.flavour"):
         flavoured = flavour.map(ekd.create_fieldlist(modified))
 
     assert all(f.vertical.level() == 0 for f in flavoured)
-    assert len([r for r in caplog.records if "'shortName'" in r.getMessage()]) == 1
+    assert len([r for r in caplog.records if "'paramId'" in r.getMessage()]) == 1

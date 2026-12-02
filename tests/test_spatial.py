@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from anemoi.transform.spatial import cutout_mask
+from anemoi.transform.spatial import nearest_grid_points
 
 
 @pytest.mark.parametrize("cropping_distance", [1.0, 3.0, 5.0])
@@ -185,3 +186,33 @@ def test_cutout_mask_lam_across_zero_meridian():
     rotated = cutout_mask(llat, np.mod(llon + 180, 360), glat, np.mod(glon + 180, 360))
     np.testing.assert_array_equal(actual, rotated)
     assert 0 < actual.sum() < actual.size
+
+
+def test_nearest_grid_points_tie_picks_lowest_index():
+    """Equidistant source points are resolved to the lowest index."""
+    # target (0, 0.5) is equidistant from (0, 0) and (0, 1)
+    lat, lon = np.array([0.0, 0.0, 10.0]), np.array([1.0, 0.0, 50.0])
+    t_lat, t_lon = np.array([0.0]), np.array([0.5])
+    assert nearest_grid_points(lat, lon, t_lat, t_lon)[0] == 0
+    # same points in reverse order: the winner follows the index, not the coordinates
+    assert nearest_grid_points(lat[::-1].copy(), lon[::-1].copy(), t_lat, t_lon)[0] == 1
+
+
+@pytest.mark.parametrize("max_distance", [None, 1e-1])
+@pytest.mark.parametrize(
+    "targets",
+    [(10.0, 20.5), (np.zeros((4, 3)), np.full((4, 3), 0.5))],
+    ids=["scalar", "2d"],
+)
+def test_nearest_grid_points_one_result_per_target(targets, max_distance):
+    """Scalar and multi-dimensional targets give one result per target point.
+
+    The axis order for multi-dimensional targets is not part of the contract,
+    so only the size is checked.
+    """
+    lat, lon = np.meshgrid(np.arange(-5.0, 6.0), np.arange(0.0, 10.0))
+    idx, dist = nearest_grid_points(
+        lat.ravel(), lon.ravel(), *targets, max_distance=max_distance, return_distances=True
+    )
+    assert idx.shape == dist.shape
+    assert idx.size == np.size(targets[0])

@@ -316,6 +316,9 @@ jobs:
       - anemoi_datasets
     if: ${{ (!cancelled() && !failure() && needs['validate'].result == 'success' && needs['resolve'].result == 'success' && needs['anemoi_datasets'].result == 'success') && needs['label-gate'].outputs.run == 'true' && (needs['label-gate'].outputs.depth == 'all' || needs['label-gate'].outputs.depth >= 2) && !contains(needs['label-gate'].outputs.quarantined, ',anemoi-core,') }}
     uses: ecmwf/anemoi-core/.github/workflows/cross-repo-trigger.yml@main
+    permissions:
+      actions: read
+      contents: read
     with:
       from-repo: ${{ github.repository }}
       from-sha: ${{ needs.context.outputs.head-sha }}
@@ -332,6 +335,9 @@ jobs:
     needs: [ci-approval, context, label-gate, validate, resolve, rebuild-producers]
     if: ${{ (!cancelled() && !failure() && needs['validate'].result == 'success' && needs['resolve'].result == 'success') && needs['label-gate'].outputs.run == 'true' && (needs['label-gate'].outputs.depth == 'all' || needs['label-gate'].outputs.depth >= 1) && !contains(needs['label-gate'].outputs.quarantined, ',anemoi-datasets,') }}
     uses: ecmwf/anemoi-datasets/.github/workflows/cross-repo-trigger.yml@main
+    permissions:
+      actions: read
+      contents: read
     with:
       from-repo: ${{ github.repository }}
       from-sha: ${{ needs.context.outputs.head-sha }}
@@ -355,6 +361,9 @@ jobs:
       - anemoi_datasets
     if: ${{ (!cancelled() && !failure() && needs['validate'].result == 'success' && needs['resolve'].result == 'success' && needs['anemoi_datasets'].result == 'success') && needs['label-gate'].outputs.run == 'true' && (needs['label-gate'].outputs.depth == 'all' || needs['label-gate'].outputs.depth >= 2) && !contains(needs['label-gate'].outputs.quarantined, ',anemoi-inference,') }}
     uses: ecmwf/anemoi-inference/.github/workflows/cross-repo-trigger.yml@main
+    permissions:
+      actions: read
+      contents: read
     with:
       from-repo: ${{ github.repository }}
       from-sha: ${{ needs.context.outputs.head-sha }}

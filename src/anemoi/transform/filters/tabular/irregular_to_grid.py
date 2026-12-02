@@ -180,6 +180,7 @@ class IrregularToGrid(Filter):
                         "data": {"values": arr[t]},
                         "geography": {"latitudes": latitudes, "longitudes": longitudes},
                         "time": {"valid_datetime": valid_dt},
+                        "resolution": grid,   # e.g. "o96"
                     }
                 )
         return ekd.from_source("list-of-dicts", field_dicts).to_fieldlist()

@@ -161,7 +161,10 @@ class IrregularToGrid(Filter):
             )
             self._fill_grids(grids, df_nearest, self.columns, n_spatial_total, t_idx)
 
-        return self._build_output_fieldlist(target_times, grid_lats, grid_lons, grids)
+        # Upper-case to match the GRIB gridName spelling (e.g. "O96", "N320") so that anemoi-datasets
+        # can combine the output with datasets built from GRIB on the same grid
+        resolution = self.grid.upper()
+        return self._build_output_fieldlist(target_times, grid_lats, grid_lons, grids, resolution)
 
     @staticmethod
     def _build_output_fieldlist(
@@ -169,6 +172,7 @@ class IrregularToGrid(Filter):
         latitudes: np.ndarray,
         longitudes: np.ndarray,
         grids: dict[str, np.ndarray],
+        resolution: str,
     ) -> ekd.FieldList:
         field_dicts = []
         for t, time in enumerate(times):
@@ -180,6 +184,9 @@ class IrregularToGrid(Filter):
                         "data": {"values": arr[t]},
                         "geography": {"latitudes": latitudes, "longitudes": longitudes},
                         "time": {"valid_datetime": valid_dt},
+                        # earthkit-data 1.x: arbitrary keys go in labels; anemoi-datasets
+                        # reads labels.resolution when the geography is given as lat/lon arrays
+                        "labels": {"resolution": resolution},  # e.g. "O96"
                     }
                 )
         return ekd.from_source("list-of-dicts", field_dicts).to_fieldlist()

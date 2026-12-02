@@ -279,3 +279,39 @@ def get_metadata(field: ekd.Field, key: str, default: Any = _RAISE) -> Any:
     if default is _RAISE:
         raise KeyError(f"Cannot get metadata for key '{key}'")
     return default
+
+
+# Computed forcing variables (built by the ``forcings`` source from a template
+# field): identified by name alone, their GRIB metadata (if any) is the template's.
+COMPUTED_FORCINGS = frozenset(
+    [
+        "cos_julian_day",
+        "cos_latitude",
+        "cos_local_time",
+        "cos_longitude",
+        "cos_solar_zenith_angle",
+        "insolation",
+        "latitude",
+        "longitude",
+        "sin_julian_day",
+        "sin_latitude",
+        "sin_local_time",
+        "sin_longitude",
+    ]
+)
+
+
+def is_computed_forcing(field: Any) -> bool:
+    """Whether a field is a computed forcing, whose GRIB metadata (if any) is its template's.
+
+    Parameters
+    ----------
+    field : Field
+        The (wrapped or raw) field.
+
+    Returns
+    -------
+    bool
+        True if the field's variable is a known computed forcing.
+    """
+    return field.get("parameter.variable", default=None) in COMPUTED_FORCINGS

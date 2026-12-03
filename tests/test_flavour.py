@@ -53,7 +53,7 @@ def test_flavour_setting_levtype_keeps_surface_level(sample_field):
     flavoured = flavour.apply(sample_field)
 
     assert flavoured.vertical.level_type() == "surface"
-    variable = Variable.from_earthkit("2t", flavoured)
+    variable = Variable.from_field("2t", flavoured)
     assert variable.is_surface_level is True
     assert variable.is_pressure_level is False
     assert variable.grib_keys["levtype"] == "sfc"

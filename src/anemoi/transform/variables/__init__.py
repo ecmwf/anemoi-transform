@@ -7,20 +7,31 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
+import copy
 import logging
-from abc import ABC
-from abc import abstractmethod
-from typing import TYPE_CHECKING
+import warnings
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import timedelta
+from enum import StrEnum
 from typing import Any
-from typing import Union
 
+from anemoi.utils.dates import as_timedelta
+from anemoi.utils.dates import frequency_to_string
 from anemoi.utils.logs import OnceLogger
+from earthkit.data.field.component.parameter import EmptyParameter
+from earthkit.data.field.component.parameter import ParameterBase
+from earthkit.data.field.component.parameter import create_parameter
+from earthkit.data.field.component.vertical import EmptyVertical
+from earthkit.data.field.component.vertical import VerticalBase
+from earthkit.data.field.component.vertical import create_vertical
 
-if TYPE_CHECKING:
-    from datetime import timedelta
+from anemoi.transform.metadata import mars_value_to_component
 
 LOG = logging.getLogger(__name__)
 LOG_ONCE = OnceLogger(LOG)
+
+SCHEMA = "variable/1"
 
 
 def _same_units(units1: Any, units2: Any) -> bool:
@@ -39,186 +50,395 @@ def _same_units(units1: Any, units2: Any) -> bool:
         return False
 
 
-class Variable(ABC):
-    """Variable is a class that represents a variable during
-    training and inference.
+class TimeMethod(StrEnum):
+    """Time processing method of a variable.
+
+    earthkit-data method names where they exist, otherwise the GRIB2 code table 4.10 names.
+    See: https://codes.ecmwf.int/grib/format/grib2/ctables/4/10/
     """
 
-    def __init__(self, name: str) -> None:
-        """Parameters
-        -------------
-        name : str
-            The name of the variable.
-        """
-        self.name: str = name
+    INSTANT = "instant"
+    ACCUM = "accum"
+    AVG = "avg"
+    MAX = "max"
+    MIN = "min"
+    DIFFERENCE_END_START = "difference(end-start)"
+    ROOT_MEAN_SQUARE = "root_mean_square"
+    STANDARD_DEVIATION = "standard_deviation"
+    COVARIANCE = "covariance"
+    DIFFERENCE_START_END = "difference(start-end)"
+    RATIO = "ratio"
+    STANDARDIZED_ANOMALY = "standardized_anomaly"
+    SUMMATION = "summation"
+    SEVERITY = "severity"
+    MODE = "mode"
+
+
+# Legacy ``process`` name (written before ``variable/1``) -> method.
+LEGACY_PROCESS_TO_TIME_METHOD: dict[str, TimeMethod] = {
+    "accumulation": TimeMethod.ACCUM,
+    "average": TimeMethod.AVG,
+    "maximum": TimeMethod.MAX,
+    "minimum": TimeMethod.MIN,
+    "difference(end-start)": TimeMethod.DIFFERENCE_END_START,
+    "root_mean_square": TimeMethod.ROOT_MEAN_SQUARE,
+    "standard_deviation": TimeMethod.STANDARD_DEVIATION,
+    "covariance": TimeMethod.COVARIANCE,
+    "difference(start-end)": TimeMethod.DIFFERENCE_START_END,
+    "ratio": TimeMethod.RATIO,
+    "standardized_anomaly": TimeMethod.STANDARDIZED_ANOMALY,
+    "summation": TimeMethod.SUMMATION,
+    "severity": TimeMethod.SEVERITY,
+    "mode": TimeMethod.MODE,
+}
+
+
+@dataclass(frozen=True)
+class TimeProcessing:
+    """Time processing of a variable, stored as ``components.proc.time``.
+
+    Follows earthkit-data's ``TimeProcItem`` (``method``, ``value``) and adds the window ``start`` and ``end``.
+
+    Attributes
+    ----------
+    method : TimeMethod
+        The time processing method.
+    value : timedelta or None
+        Length of the processing window; zero for instantaneous variables, None if unknown.
+    start : timedelta or None
+        Start of the window relative to the step, if known.
+    end : timedelta or None
+        End of the window relative to the step, if known.
+    """
+
+    method: TimeMethod = TimeMethod.INSTANT
+    value: timedelta | None = timedelta(0)
+    start: timedelta | None = None
+    end: timedelta | None = None
+
+    @property
+    def is_instant(self) -> bool:
+        """Whether the variable is instantaneous."""
+        return self.method is TimeMethod.INSTANT
 
     @classmethod
-    def from_dict(cls, name: str, data: dict[str, Any]) -> Any:
-        """Create a Variable instance from a dictionary.
+    def from_dict(cls, data: dict[str, Any]) -> "TimeProcessing":
+        """Create from a ``proc`` component dictionary.
+
+        Parameters
+        ----------
+        data : dict
+            The ``proc`` component, e.g. ``{"time": {"method": "accum", "value": "6h"}}``.
+
+        Returns
+        -------
+        TimeProcessing
+            The time processing.
+        """
+        time = data.get("time", {})
+        method = TimeMethod(time.get("method", TimeMethod.INSTANT))
+        start = as_timedelta(time["start"]) if "start" in time else None
+        end = as_timedelta(time["end"]) if "end" in time else None
+        value = as_timedelta(time["value"]) if "value" in time else None
+        if value is None and start is not None and end is not None:
+            value = end - start
+        if value is None and method is TimeMethod.INSTANT:
+            value = timedelta(0)
+        return cls(method=method, value=value, start=start, end=end)
+
+    @classmethod
+    def from_legacy(cls, process: str | None, period: Any) -> "TimeProcessing":
+        """Create from the legacy top-level ``process`` and ``period`` keys.
+
+        Parameters
+        ----------
+        process : str or None
+            Legacy process name (e.g. ``accumulation``); None for instantaneous variables.
+        period : Any
+            Legacy ``(start, end)`` window; malformed values are treated as missing.
+
+        Returns
+        -------
+        TimeProcessing
+            The time processing.
+        """
+        if process is None:
+            return cls()
+
+        start = end = value = None
+        if isinstance(period, Sequence) and not isinstance(period, str) and len(period) == 2:
+            start, end = as_timedelta(period[0]), as_timedelta(period[1])
+            value = end - start
+        elif period is not None:
+            LOG.warning("Ignoring malformed variable period: %r", period)
+
+        if process not in LEGACY_PROCESS_TO_TIME_METHOD:
+            raise ValueError(f"Unknown time processing: {process!r}")
+        return cls(method=LEGACY_PROCESS_TO_TIME_METHOD[process], value=value, start=start, end=end)
+
+    @classmethod
+    def from_field(cls, field: Any) -> "TimeProcessing | None":
+        """Create from the ``proc`` component of an earthkit-data field.
+
+        The ``proc`` component is experimental in earthkit-data, so all access to it goes through here.
+        ``instant`` is taken as instantaneous, although earthkit-data also reports GRIB step types it does
+        not support (e.g. ``diff``) as ``instant``. Missing or unreadable time processing gives None (unknown).
+
+        Parameters
+        ----------
+        field : Any
+            The earthkit-data field.
+
+        Returns
+        -------
+        TimeProcessing or None
+            The time processing, or None if unknown.
+        """
+        try:
+            method = field.get("proc.time_method", default=None)
+            if method is None:
+                return None
+            method = TimeMethod(str(method))
+            if method is TimeMethod.INSTANT:
+                return cls()
+            value = field.get("proc.time_value", default=None)
+        except (AttributeError, KeyError, TypeError, ValueError) as e:
+            LOG_ONCE.warning(f"Cannot read time processing from earthkit-data field, treating it as unknown: {e}")
+            return None
+
+        value = as_timedelta(value) if value else None
+        step = field.get("time.step", default=None)
+        end = as_timedelta(step) if value is not None and step is not None else None
+        start = end - value if end is not None else None
+        return cls(method=method, value=value, start=start, end=end)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialise to a ``proc`` component dictionary.
+
+        Returns
+        -------
+        dict
+            The ``proc`` component.
+        """
+        time = {"method": self.method.value}
+        for key in ("value", "start", "end"):
+            if (span := getattr(self, key)) is not None:
+                time[key] = frequency_to_string(span)
+        return {"time": time}
+
+
+class Variable:
+    """A variable of a dataset or model, described by earthkit-data components.
+
+    The stored layout (``variable/1``) mirrors the attributes: ``components``, ``encoding``,
+    ``retrieval`` and the top-level flags.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        *,
+        parameter: ParameterBase | None = None,
+        vertical: VerticalBase | None = None,
+        proc: TimeProcessing | None = None,
+        encoding: dict[str, dict[str, Any]],
+        retrieval: dict[str, dict[str, Any]] | None = None,
+        constant_in_time: bool = False,
+        computed_forcing: bool = False,
+    ) -> None:
+        """Parameters
+        ----------
+        name : str
+            The name of the variable.
+        parameter : ParameterBase, optional
+            earthkit-data parameter component.
+        vertical : VerticalBase, optional
+            earthkit-data vertical component.
+        proc : TimeProcessing, optional
+            Time processing; None if unknown.
+        encoding : dict
+            Encoding keys per output format (e.g. ``{"grib": {...}}``).
+        retrieval : dict, optional
+            Request keys per retrieval system (e.g. ``{"mars": {...}}``).
+        constant_in_time : bool, optional
+            Whether the variable does not change with time.
+        computed_forcing : bool, optional
+            Whether the variable is computed rather than read from a source.
+        """
+        self.name: str = name
+        self.parameter: ParameterBase = parameter if parameter is not None else EmptyParameter()
+        self.vertical: VerticalBase = vertical if vertical is not None else EmptyVertical()
+        self.proc: TimeProcessing | None = proc
+        self.encoding: dict[str, dict[str, Any]] = encoding
+        self.retrieval: dict[str, dict[str, Any]] = retrieval or {}
+        self.constant_in_time: bool = constant_in_time
+        self.computed_forcing: bool = computed_forcing
+
+    @property
+    def components(self) -> dict[str, Any]:
+        """The stored components, keyed by earthkit-data component name."""
+        return {"parameter": self.parameter, "vertical": self.vertical, "proc": self.proc}
+
+    @classmethod
+    def from_dict(cls, name: str, data: dict[str, Any]) -> "Variable":
+        """Create a Variable from its serialised form.
+
+        Reads ``variable/1`` and the legacy MARS-vocabulary layout (no ``schema`` key).
 
         Parameters
         ----------
         name : str
             The name of the variable.
-        data : Dict[str, Any]
-            The data dictionary.
+        data : dict
+            The serialised variable.
 
         Returns
         -------
-        Any
-            The created Variable instance.
+        Variable
+            The variable.
         """
-        from anemoi.transform.variables.from_dict import VariableFromDict
+        schema = data.get("schema")
+        if schema is None:
+            return cls._from_legacy(name, data)
+        if schema != SCHEMA:
+            raise ValueError(f"Variable {name}: unsupported schema {schema!r}, expected {SCHEMA!r}")
+        if "encoding" not in data:
+            raise ValueError(f"Variable {name}: missing 'encoding'")
 
-        return VariableFromDict(name, data)
+        components = data.get("components", {})
+        proc = components.get("proc")
+        return cls(
+            name,
+            parameter=create_parameter(components["parameter"]) if "parameter" in components else None,
+            vertical=create_vertical(components["vertical"]) if "vertical" in components else None,
+            proc=TimeProcessing.from_dict(proc) if proc is not None else None,
+            encoding=copy.deepcopy(data["encoding"]),
+            retrieval=copy.deepcopy(data.get("retrieval")),
+            constant_in_time=data.get("constant_in_time", False),
+            computed_forcing=data.get("computed_forcing", False),
+        )
 
     @classmethod
-    def from_earthkit(cls, name: str, field: Any) -> Any:
-        """Create a Variable instance from an Earthkit field.
+    def _from_legacy(cls, name: str, data: dict[str, Any]) -> "Variable":
+        """Create a Variable from the legacy layout, written before ``variable/1``.
+
+        Parameters
+        ----------
+        name : str
+            The name of the variable.
+        data : dict
+            The legacy dictionary: ``mars``, ``units``, ``process``, ``period`` and flags at the top level.
+
+        Returns
+        -------
+        Variable
+            The variable.
+        """
+        mars = data.get("mars", {})
+
+        parameter = {"variable": mars.get("param", name)}
+        if data.get("units"):
+            parameter["units"] = data["units"]
+
+        vertical = None
+        if "levtype" in mars:
+            vertical = {"level_type": mars_value_to_component("levtype", mars["levtype"])}
+            if mars.get("levelist") is not None:
+                vertical["level"] = mars["levelist"]
+
+        grib = data.get("grib") or mars
+        return cls(
+            name,
+            parameter=create_parameter(parameter),
+            vertical=create_vertical(vertical) if vertical else None,
+            proc=TimeProcessing.from_legacy(data.get("process"), data.get("period")),
+            encoding={"grib": copy.deepcopy(grib)} if grib else {},
+            retrieval={"mars": copy.deepcopy(mars)} if mars else {},
+            constant_in_time=data.get("constant_in_time", False),
+            computed_forcing=data.get("computed_forcing", False),
+        )
+
+    @classmethod
+    def from_field(cls, name: str, field: Any) -> "Variable":
+        """Create a Variable from an earthkit-data field.
 
         Parameters
         ----------
         name : str
             The name of the variable.
         field : Any
-            The Earthkit field.
+            The earthkit-data field.
 
         Returns
         -------
-        Any
-            The created Variable instance.
+        Variable
+            The variable.
         """
-        from anemoi.transform.variables.from_dict import VariableFromEarthkit
+        from anemoi.transform.variables.from_field import variable_from_field
 
-        return VariableFromEarthkit(name, field)
+        return variable_from_field(cls, name, field)
 
-    def __repr__(self) -> str:
-        """Return a string representation of the Variable.
-
-        Returns
-        -------
-        str
-            The name of the variable.
-        """
-        return self.name
-
-    def __hash__(self) -> int:
-        """Return the hash of the Variable.
-
-        Returns
-        -------
-        int
-            The hash of the variable name.
-        """
-        return hash(self.name)
-
-    def __eq__(self, other: Any) -> bool:
-        """Check if two Variable instances are equal.
+    @classmethod
+    def from_earthkit(cls, name: str, field: Any) -> "Variable":
+        """Create a Variable from an earthkit-data field (deprecated alias of :meth:`from_field`).
 
         Parameters
         ----------
-        other : Any
-            The other variable to compare with.
+        name : str
+            The name of the variable.
+        field : Any
+            The earthkit-data field.
 
         Returns
         -------
-        bool
-            True if the variables are equal, False otherwise.
+        Variable
+            The variable.
         """
+        warnings.warn(
+            "Variable.from_earthkit is deprecated, use Variable.from_field instead.", DeprecationWarning, stacklevel=2
+        )
+        return cls.from_field(name, field)
+
+    def as_dict(self) -> dict[str, Any]:
+        """Serialise to the ``variable/1`` layout.
+
+        Returns
+        -------
+        dict
+            The serialised variable.
+        """
+        components = {}
+        parameter = {k: v for k, v in self.parameter.to_dict().items() if v is not None}
+        if parameter:
+            components["parameter"] = parameter
+        vertical = {k: v for k, v in self.vertical.to_dict().items() if v is not None}
+        if vertical:
+            components["vertical"] = vertical
+        if self.proc is not None:
+            components["proc"] = self.proc.to_dict()
+
+        result = {"schema": SCHEMA, "components": components, "encoding": copy.deepcopy(self.encoding)}
+        if self.retrieval:
+            result["retrieval"] = copy.deepcopy(self.retrieval)
+        result["constant_in_time"] = self.constant_in_time
+        result["computed_forcing"] = self.computed_forcing
+        return result
+
+    def __repr__(self) -> str:
+        return self.name
+
+    def __hash__(self) -> int:
+        return hash(self.name)
+
+    def __eq__(self, other: Any) -> bool:
         if not isinstance(other, Variable):
             return False
         return self.name == other.name
 
-    @property
-    @abstractmethod
-    def is_pressure_level(self) -> bool:
-        """Check if the variable is a pressure level."""
-        pass
-
-    @property
-    @abstractmethod
-    def is_model_level(self) -> bool:
-        """Check if the variable is a pressure level."""
-        pass
-
-    @property
-    @abstractmethod
-    def is_surface_level(self) -> bool:
-        """Check if the variable is on the surface."""
-        pass
-
-    @property
-    @abstractmethod
-    def level(self) -> Any:
-        """Get the level of the variable."""
-        pass
-
-    @property
-    @abstractmethod
-    def is_constant_in_time(self) -> bool:
-        """Check if the variable is constant in time."""
-        pass
-
-    @property
-    @abstractmethod
-    def is_instantanous(self) -> bool:
-        """Check if the variable is instantaneous."""
-        pass
-
-    @property
-    def is_valid_over_a_period(self) -> bool:
-        """Check if the variable is valid over a period."""
-
-        return not self.is_instantanous
-
-    @property
-    @abstractmethod
-    def time_processing(self):
-        """Get the time processing type of the variable."""
-        pass
-
-    @property
-    @abstractmethod
-    def period(self) -> Union["timedelta", None]:
-        """Get the variable's period as a timedelta.
-        For instantaneous variables, returns a timedelta of 0. For non-instantaneous variables, returns `None` if this information is missing.
-        """
-        pass
-
-    @property
-    @abstractmethod
-    def is_accumulation(self) -> bool:
-        """Check if the variable is an accumulation."""
-        pass
-
-    @property
-    def param(self) -> str:
-        """Get the parameter name of the variable."""
-        return self.name
-
-    # This may need to move to a different class
-    @property
-    @abstractmethod
-    def grib_keys(self) -> dict[str, Any]:
-        """Get the GRIB keys for the variable."""
-        pass
-
-    @property
-    @abstractmethod
-    def is_computed_forcing(self) -> bool:
-        """Check if the variable is a computed forcing."""
-        pass
-
-    @property
-    @abstractmethod
-    def units(self):
-        """Get the units of the variable."""
-        pass
-
     def similarity(self, other: Any) -> int:
-        """Compute the similarity between two variables. This is used when
-        encoding a variable in GRIB and we do not have a template for it.
-        We can then try to find the most similar variable for which we have a template.
+        """Score how alike two variables are, by counting matching serialised values.
+
+        Used to pick the closest GRIB template when a variable has none.
 
         Parameters
         ----------
@@ -230,7 +450,20 @@ class Variable(ABC):
         int
             The similarity score.
         """
-        return 0
+        if not isinstance(other, Variable):
+            return 0
+
+        score = 0
+        pairs = [(self.as_dict(), other.as_dict())]
+        while pairs:
+            a, b = pairs.pop()
+            if isinstance(a, dict) and isinstance(b, dict):
+                pairs.extend((a[k], b[k]) for k in a.keys() & b.keys())
+            elif isinstance(a, list) and isinstance(b, list):
+                pairs.extend(zip(a, b))
+            elif a == b:
+                score += 1
+        return score
 
     def compatible(
         self,
@@ -360,7 +593,25 @@ class Variable(ABC):
         return (True, None) if return_reason else True
 
     @classmethod
-    def check_compatibility(cls, variables1: dict, variables2: dict, *args, **kwargs) -> None:
+    def check_compatibility(cls, variables1: dict, variables2: dict, *args: dict, **kwargs: Any) -> None:
+        """Check that two sets of variables have the same names and are pairwise compatible.
+
+        Parameters
+        ----------
+        variables1 : dict
+            Variables by name.
+        variables2 : dict
+            Variables by name.
+        *args : dict
+            Option dictionaries passed to :meth:`compatible`.
+        **kwargs : Any
+            Options passed to :meth:`compatible`.
+
+        Raises
+        ------
+        ValueError
+            If the names differ or any pair is incompatible.
+        """
         options = {}
         for arg in args:
             if isinstance(arg, dict):
@@ -384,3 +635,78 @@ class Variable(ABC):
 
         if reasons:
             raise ValueError(f"Variables are not compatible: {'; '.join(reasons)}")
+
+    @property
+    def is_pressure_level(self) -> bool | None:
+        """Whether the variable is on pressure levels, None if unknown."""
+        level_type = self.vertical.level_type()
+        return None if level_type == "unknown" else level_type == "pressure"
+
+    @property
+    def is_model_level(self) -> bool | None:
+        """Whether the variable is on model levels, None if unknown."""
+        level_type = self.vertical.level_type()
+        return None if level_type == "unknown" else level_type == "hybrid"
+
+    @property
+    def is_surface_level(self) -> bool | None:
+        """Whether the variable is on the surface, None if unknown."""
+        level_type = self.vertical.level_type()
+        return None if level_type == "unknown" else level_type == "surface"
+
+    @property
+    def level(self) -> Any:
+        """The level of the variable."""
+        return self.vertical.level()
+
+    @property
+    def is_constant_in_time(self) -> bool:
+        """Whether the variable is constant in time."""
+        return self.constant_in_time
+
+    @property
+    def is_computed_forcing(self) -> bool:
+        """Whether the variable is a computed forcing."""
+        return self.computed_forcing
+
+    @property
+    def is_instantanous(self) -> bool | None:
+        """Whether the variable is instantaneous, None if unknown."""
+        return None if self.proc is None else self.proc.is_instant
+
+    @property
+    def is_valid_over_a_period(self) -> bool | None:
+        """Whether the variable is valid over a period, None if unknown."""
+        return None if self.proc is None else not self.proc.is_instant
+
+    @property
+    def time_processing(self) -> TimeMethod | None:
+        """The time processing method, None if instantaneous or unknown."""
+        if self.proc is None or self.proc.is_instant:
+            return None
+        return self.proc.method
+
+    @property
+    def is_accumulation(self) -> bool | None:
+        """Whether the variable is an accumulation, None if unknown."""
+        return None if self.proc is None else self.proc.method is TimeMethod.ACCUM
+
+    @property
+    def period(self) -> timedelta | None:
+        """Length of the processing window; zero if instantaneous, None if unknown."""
+        return None if self.proc is None else self.proc.value
+
+    @property
+    def param(self) -> str:
+        """The parameter name."""
+        return self.parameter.variable() or self.name
+
+    @property
+    def units(self) -> Any:
+        """The units of the variable."""
+        return self.parameter.units()
+
+    @property
+    def grib_keys(self) -> dict[str, Any]:
+        """The GRIB keys of the variable."""
+        return copy.deepcopy(self.encoding.get("grib", {}))

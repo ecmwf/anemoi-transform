@@ -9,6 +9,7 @@
 
 
 import datetime
+import math
 
 import earthkit.data as ekd
 import numpy as np
@@ -27,14 +28,16 @@ class NightMask(SingleFieldFilter):
     A field valued at time ``t`` that is accumulated over ``(t - accumulation_period, t]`` (for example
     ``ssr``, ``ssrd`` or ``fdir`` accumulated over one hour) can only be non-zero if the sun was up at some point
     in that window. The filter therefore sets the field to zero where the insolation (the cosine of the solar
-    zenith angle, zero at night) is ``<= 0`` both at ``t`` and at ``t - accumulation_period``. Testing ``t`` alone
-    would wrongly zero the hour that follows sunset.
+    zenith angle, zero at night) is ``<= 0`` at every hour of the window, from ``t - accumulation_period`` to ``t``.
+    Testing ``t`` alone would wrongly zero the hour that follows sunset.
 
     The insolation is computed from the field's grid and valid date, with the same code that provides the
     ``insolation`` forcing of anemoi datasets and models.
 
-    The window is only tested at its two ends, so a sun above the horizon only in the middle of the window is
-    missed. This can only happen at the edge of polar day and night.
+    The window is sampled every hour and at both ends. For a window of up to one hour these are just the two ends.
+    For a longer one, sampling inside the window matters where the day is shorter than the window (polar winter):
+    the sun can rise and set between the two ends. Only a sun above the horizon for less than an hour between two
+    samples would still be missed.
 
     This filter is not invertible: ``backward`` returns the fields unchanged.
 
@@ -69,6 +72,10 @@ class NightMask(SingleFieldFilter):
         if self._period <= datetime.timedelta(0):
             raise ValueError(f"night_mask: accumulation_period must be positive, got {self._period}.")
 
+        # sample the window every hour, and at both ends: t, t - 1h, ..., t - accumulation_period
+        hour = datetime.timedelta(hours=1)
+        self._shifts = [min(i * hour, self._period) for i in range(math.ceil(self._period / hour) + 1)]
+        self._cache_size = max(_CACHE_SIZE, len(self._shifts) + 1)  # keep the samples shared with the next field
         self._cache: dict[tuple, np.ndarray] = {}
 
     def forward_select(self) -> dict:
@@ -78,7 +85,7 @@ class NightMask(SingleFieldFilter):
         """Return where the insolation is not positive at ``date``, caching the latest dates."""
         key = (date, lat.size, float(lat[0]), float(lon[0]), float(lat[-1]), float(lon[-1]))
         if key not in self._cache:
-            if len(self._cache) >= _CACHE_SIZE:  # dates mostly advance in time: drop the oldest
+            if len(self._cache) >= self._cache_size:  # dates mostly advance in time: drop the oldest
                 self._cache.pop(next(iter(self._cache)))
             request = dict(latitudes=lat, longitudes=lon, date=[date], param=["insolation"])
             insolation = ekd.from_source("forcings", **request).to_fieldlist()[0]
@@ -90,7 +97,7 @@ class NightMask(SingleFieldFilter):
         date = field.time.valid_datetime()
         lat, lon = (np.asarray(x) for x in field.geography.latlons(flatten=True))
 
-        night = self._is_dark(lat, lon, date) & self._is_dark(lat, lon, date - self._period)
+        night = np.logical_and.reduce([self._is_dark(lat, lon, date - shift) for shift in self._shifts])
         masked = np.where(night.reshape(values.shape), np.zeros((), dtype=values.dtype), values)
         return self.new_field_from_numpy(masked, template=field)
 

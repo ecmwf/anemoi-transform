@@ -13,8 +13,7 @@ import earthkit.data as ekd
 
 from anemoi.transform.filter import SingleFieldFilter
 from anemoi.transform.filters.fields import filter_registry
-from anemoi.transform.metadata import get_metadata
-from anemoi.transform.metadata import mars_value_to_component
+from anemoi.transform.metadata import get_metadata, mars_value_to_component
 
 # Mapping of named soil parameters to their generic (param, levelist) representation.
 #

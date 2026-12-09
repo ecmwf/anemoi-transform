@@ -13,12 +13,14 @@ import earthkit.data as ekd
 import numpy as np
 import pytest
 
-from anemoi.transform.fields import new_empty_fieldlist
-from anemoi.transform.fields import new_field_from_latitudes_longitudes
-from anemoi.transform.fields import new_field_from_numpy
-from anemoi.transform.fields import new_field_with_metadata
-from anemoi.transform.fields import new_field_with_valid_datetime
-from anemoi.transform.fields import new_fieldlist_from_list
+from anemoi.transform.fields import (
+    new_empty_fieldlist,
+    new_field_from_latitudes_longitudes,
+    new_field_from_numpy,
+    new_field_with_metadata,
+    new_field_with_valid_datetime,
+    new_fieldlist_from_list,
+)
 
 
 @pytest.fixture

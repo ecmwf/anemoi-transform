@@ -12,8 +12,7 @@
 import numpy as np
 import pytest
 
-from anemoi.transform.spatial import cutout_mask
-from anemoi.transform.spatial import nearest_grid_points
+from anemoi.transform.spatial import cutout_mask, nearest_grid_points
 
 
 @pytest.mark.parametrize("cropping_distance", [1.0, 3.0, 5.0])

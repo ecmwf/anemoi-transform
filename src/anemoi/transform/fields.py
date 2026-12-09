@@ -8,16 +8,13 @@
 # nor does it submit to any jurisdiction.
 import datetime
 import logging
-from abc import ABC
-from abc import abstractmethod
-from typing import TYPE_CHECKING
-from typing import Any
+from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING, Any
 
 import earthkit.data as ekd
 import numpy as np
 
-from anemoi.transform.metadata import key_to_component
-from anemoi.transform.metadata import mars_value_to_component
+from anemoi.transform.metadata import key_to_component, mars_value_to_component
 
 if TYPE_CHECKING:
     from anemoi.transform.grids import Grid

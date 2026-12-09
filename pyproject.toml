@@ -39,7 +39,7 @@ dependencies = [
   "earthkit-geo>=1",
   "earthkit-meteo>=1",
   "healpy",
-  "pandas<3",
+  "pandas",
   # https://github.com/ecmwf/anemoi-transform/issues/345
   "pyproj<3.8",
 ]

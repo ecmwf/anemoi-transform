@@ -10,8 +10,7 @@
 import earthkit.data as ekd
 import pytest
 
-from anemoi.transform.fields import FieldSelection
-from anemoi.transform.fields import new_field_with_metadata
+from anemoi.transform.fields import FieldSelection, new_field_with_metadata
 from anemoi.transform.metadata import get_metadata
 
 from .utils import mock_field

@@ -75,7 +75,16 @@ def test_all_listed_variables_are_masked(monkeypatch) -> None:
     assert all(np.all(v == 0) for v in out.values())
 
 
-def test_accumulation_period_sets_the_previous_date(monkeypatch) -> None:
+@pytest.mark.parametrize(
+    ("period", "offsets_before_t"),
+    [
+        ("1h", [0, 60]),  # the two ends
+        ("30m", [0, 30]),  # shorter than an hour: the two ends
+        ("90m", [0, 60, 90]),  # every hour, and the start of the window
+        ("6h", [0, 60, 120, 180, 240, 300, 360]),
+    ],
+)
+def test_the_window_is_sampled_every_hour_and_at_both_ends(monkeypatch, period, offsets_before_t) -> None:
     t = EQUINOX + 6 * H
     seen = []
 
@@ -83,12 +92,12 @@ def test_accumulation_period_sets_the_previous_date(monkeypatch) -> None:
         seen.append(date)
         return np.ones(4, dtype=bool)
 
-    night_mask = create_filter("night_mask", variables="ssr", accumulation_period="6h")  # str accepted
+    night_mask = create_filter("night_mask", variables="ssr", accumulation_period=period)  # str accepted
     monkeypatch.setattr(night_mask, "_is_dark", is_dark)
 
     night_mask.forward(_fields(t, ssr=1.0))
 
-    assert sorted(seen) == [EQUINOX, t]
+    assert sorted(seen) == sorted(t - datetime.timedelta(minutes=m) for m in offsets_before_t)
 
 
 def test_dtype_preserved_and_input_not_modified(monkeypatch) -> None:
@@ -116,6 +125,41 @@ def test_with_the_real_insolation_around_sunset() -> None:
     assert masked(13) == [1.0, 0.0, 0.0, 1.0]  # 90E now dark at both ends: zeroed
     assert masked(18) == [1.0, 0.0, 1.0, 1.0]  # 0E sunset hour: lit at 17:00, dark at 18:00 -> kept
     assert masked(19) == [0.0, 0.0, 1.0, 1.0]  # 0E dark at 18:00 and 19:00 -> zeroed
+
+
+def _insolation_up(lat: np.ndarray, lon: np.ndarray, date: datetime.datetime) -> np.ndarray:
+    """Where the sun is up at ``date``, computed independently of the filter."""
+    request = dict(latitudes=lat, longitudes=lon, date=[date], param=["insolation"])
+    return ekd.from_source("forcings", **request).to_fieldlist()[0].to_numpy(flatten=True) > 0
+
+
+def test_a_short_day_inside_a_long_window_is_kept() -> None:
+    """At 65N near the winter solstice the day is shorter than 6h: the sun can rise and set inside a window."""
+    t = datetime.datetime(2016, 12, 21, 12)
+    lon = np.arange(-180.0, 180.0, 1.0)
+    lat = np.full_like(lon, 65.0)
+    fields = ekd.from_source(
+        "list-of-dicts",
+        [
+            {
+                "data": {"values": np.ones(lon.size, dtype=np.float32)},
+                "geography": {"latitudes": lat, "longitudes": lon},
+                "time": {"valid_datetime": t},
+                "parameter": {"variable": "ssr"},
+            }
+        ],
+    ).to_fieldlist()
+    night_mask = create_filter("night_mask", variables=["ssr"], accumulation_period="6h")
+
+    out = _by_param(night_mask.forward(fields))["ssr"]
+
+    up = [_insolation_up(lat, lon, t - k * H) for k in range(7)]
+    sunlit = np.any(up, axis=0)
+    two_ends_dark = ~up[0] & ~up[-1]
+    short_day = two_ends_dark & sunlit  # dark at t and at t - 6h, but lit in between
+    assert short_day.any()  # otherwise this test checks nothing
+    np.testing.assert_array_equal(out, np.where(sunlit, 1.0, 0.0))  # kept wherever the sun was up in the window
+    assert np.all(out[short_day] == 1.0)  # the case a test of the two ends alone would wrongly zero
 
 
 def test_backward_is_identity() -> None:

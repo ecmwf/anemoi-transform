@@ -17,8 +17,7 @@ except ImportError:  # pragma: no cover
 
 
 from .data import DataContainer
-from .fields import Field
-from .fields import FieldList
+from .fields import Field, FieldList
 from .frames import Frame
 
 __all__ = ["DataContainer", "Field", "FieldList", "Frame", "__version__"]

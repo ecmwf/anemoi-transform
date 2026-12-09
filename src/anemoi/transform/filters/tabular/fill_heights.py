@@ -16,8 +16,7 @@ import xarray as xr
 
 from anemoi.transform.filter import TabularFilter
 from anemoi.transform.filters.tabular import filter_registry
-from anemoi.transform.filters.tabular.support.utils import get_heights
-from anemoi.transform.filters.tabular.support.utils import raise_if_df_missing_cols
+from anemoi.transform.filters.tabular.support.utils import get_heights, raise_if_df_missing_cols
 
 
 @filter_registry.register("fill_orography")
@@ -87,5 +86,9 @@ class FillHeights(TabularFilter):
             lats[nan_idxs],
             lons[nan_idxs],
         )
-        obs_df[self.station_altitude].values[nan_idxs] = fill_heights
+        # Assign the column rather than write into `.values`: under pandas 3 (copy-on-write)
+        # `.values` of a column is a read-only view.
+        filled = obs_df[self.station_altitude].to_numpy(copy=True)
+        filled[nan_idxs] = fill_heights
+        obs_df[self.station_altitude] = filled
         return obs_df

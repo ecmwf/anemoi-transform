@@ -18,13 +18,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from anemoi.transform import Field
-from anemoi.transform import FieldList
-from anemoi.transform import Frame
-from anemoi.transform.fields import EarthkitFieldList
-from anemoi.transform.fields import FieldSelection
-from anemoi.transform.fields import _legacy_with_metadata
-from anemoi.transform.fields import _unwrap_field
+from anemoi.transform import Field, FieldList, Frame
+from anemoi.transform.fields import EarthkitFieldList, FieldSelection, _legacy_with_metadata, _unwrap_field
 from anemoi.transform.transform import Transform
 
 LOG = logging.getLogger(__name__)

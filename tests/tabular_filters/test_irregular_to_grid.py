@@ -17,6 +17,7 @@ from anemoi.utils.window import Window
 
 from anemoi.transform.filters import create_filter_by_name as create_filter
 from anemoi.transform.filters.tabular.irregular_to_grid import IrregularToGrid
+from anemoi.transform.metadata import get_metadata
 
 
 @pytest.fixture
@@ -293,9 +294,42 @@ def test_irregular_to_grid(mock_define_grid, small_grid, config, df, expected_ar
         assert vdt in expected_times
         np.testing.assert_array_equal(field_lats, lats)
         np.testing.assert_array_equal(field_lons, lons)
+        assert field.get("labels.resolution") == "O96"
 
         t_idx = expected_times.index(vdt)
         np.testing.assert_array_equal(field.to_numpy(), expected_arrays[param][t_idx])
+
+
+@pytest.mark.parametrize("grid, expected", [("o96", "O96"), ("O96", "O96"), ("n320", "N320")])
+def test_irregular_to_grid_sets_resolution(grid, expected):
+    # Uses the real named grid (no mock). The resolution must match the GRIB gridName spelling
+    # (e.g. "O96"), as anemoi-datasets compares resolutions exactly when combining datasets
+    config = {
+        "window_date_column": "window_date",
+        "time_freq": "6h",
+        "columns": ["temperature"],
+        "grid": grid,
+    }
+    df = pd.DataFrame(
+        {
+            "date": pd.to_datetime(["2023-01-01 05:00", "2023-01-01 05:00"]),
+            "window_date": pd.to_datetime(["2023-01-01 06:00", "2023-01-01 06:00"]),
+            "spatial_index": [0, 5],
+            "temperature": [10.0, 20.0],
+        }
+    )
+    result = create_filter("irregular_to_grid", **config)(df)
+
+    assert len(result) == 1
+    field = result[0]
+    assert field.get("labels.resolution") == expected
+    assert get_metadata(field, "resolution") == expected
+
+    values = field.to_numpy(flatten=True)
+    lats, _ = IrregularToGrid._define_grid(grid)
+    assert values.shape == lats.shape
+    assert values[0] == 10.0 and values[5] == 20.0
+    assert np.isnan(values).sum() == values.size - 2
 
 
 def test_missing_column_raises():

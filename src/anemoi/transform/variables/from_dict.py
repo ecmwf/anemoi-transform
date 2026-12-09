@@ -9,14 +9,11 @@
 
 import logging
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
-from typing import Any
-from typing import Union
+from typing import TYPE_CHECKING, Any, Union
 
 from anemoi.utils.dates import as_timedelta
 
-from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE
-from anemoi.transform.metadata import mars_to_component
+from anemoi.transform.metadata import LEVEL_TYPE_TO_LEVTYPE, mars_to_component
 from anemoi.transform.units import Units
 from anemoi.transform.variables import Variable
 

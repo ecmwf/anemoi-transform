@@ -22,7 +22,7 @@ def test_add_msg_angles_azimuth_default_config():
             "latitude": [-10.0, 0.0, 10.0],
             "longitude": [0.0, 90.0, 270.0],
             "satellite_id": [55, 56, 57],
-            "date": pd.date_range("2025-01-01", periods=3, freq="1H"),
+            "date": pd.date_range("2025-01-01", periods=3, freq="1h"),
         }
     )
     add_msg_angles = create_filter("add_msg_angles", **config)
@@ -46,7 +46,7 @@ def test_add_msg_angles_azimuth_with_config():
             "latitude": [-10.0, 0.0, 10.0],
             "longitude": [0.0, 90.0, 270.0],
             "satid": [55, 56, 57],
-            "date": pd.date_range("2025-01-01", periods=3, freq="1H"),
+            "date": pd.date_range("2025-01-01", periods=3, freq="1h"),
         }
     )
     add_msg_angles = create_filter("add_msg_angles", **config)
@@ -68,7 +68,7 @@ def test_add_msg_angles_zenith_default_config():
             "latitude": [-10.0, 0.0, 10.0],
             "longitude": [0.0, 90.0, 270.0],
             "satellite_id": [55, 56, 57],
-            "date": pd.date_range("2025-01-01", periods=3, freq="1H"),
+            "date": pd.date_range("2025-01-01", periods=3, freq="1h"),
         }
     )
     add_msg_angles = create_filter("add_msg_angles", **config)
@@ -92,7 +92,7 @@ def test_add_msg_angles_zenith_with_config():
             "latitude": [-10.0, 0.0, 10.0],
             "longitude": [0.0, 90.0, 270.0],
             "satid": [55, 56, 57],
-            "date": pd.date_range("2025-01-01", periods=3, freq="1H"),
+            "date": pd.date_range("2025-01-01", periods=3, freq="1h"),
         }
     )
     add_msg_angles = create_filter("add_msg_angles", **config)
@@ -114,7 +114,7 @@ def test_add_msg_angles_both_default_config():
             "latitude": [-10.0, 0.0, 10.0],
             "longitude": [0.0, 90.0, 270.0],
             "satellite_id": [55, 56, 57],
-            "date": pd.date_range("2025-01-01", periods=3, freq="1H"),
+            "date": pd.date_range("2025-01-01", periods=3, freq="1h"),
         }
     )
     add_msg_angles = create_filter("add_msg_angles", **config)
@@ -138,7 +138,7 @@ def test_add_msg_angles_missing_satellite_id():
         {
             "latitude": [-10.0, 0.0, 10.0],
             "longitude": [0.0, 90.0, 270.0],
-            "date": pd.date_range("2025-01-01", periods=3, freq="1H"),
+            "date": pd.date_range("2025-01-01", periods=3, freq="1h"),
         }
     )
     add_msg_angles = create_filter("add_msg_angles")

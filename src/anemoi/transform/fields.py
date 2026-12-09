@@ -20,8 +20,7 @@ live in :mod:`anemoi.transform.grib`; non-field earthkit-data utilities
 import datetime
 import logging
 import warnings
-from abc import ABC
-from abc import abstractmethod
+from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from typing import Any
 
@@ -32,10 +31,7 @@ from earthkit.data import FieldList as _EkdFieldList
 from earthkit.data.core.order import build_remapping
 
 from anemoi.transform.data import DataContainer
-from anemoi.transform.metadata import key_to_component
-from anemoi.transform.metadata import mars_keys
-from anemoi.transform.metadata import mars_to_component
-from anemoi.transform.metadata import mars_value_to_component
+from anemoi.transform.metadata import key_to_component, mars_keys, mars_to_component, mars_value_to_component
 
 LOG = logging.getLogger(__name__)
 

@@ -13,8 +13,7 @@ import numpy as np
 import pytest
 
 from anemoi.transform import FieldList
-from anemoi.transform.grib import grib_handle
-from anemoi.transform.grib import new_grib_output
+from anemoi.transform.grib import grib_handle, new_grib_output
 
 
 @pytest.fixture

@@ -9,8 +9,7 @@
 
 import pytest
 
-from anemoi.transform import Field
-from anemoi.transform import FieldList
+from anemoi.transform import Field, FieldList
 from anemoi.transform.fields import FieldSelection
 from anemoi.transform.metadata import get_metadata
 

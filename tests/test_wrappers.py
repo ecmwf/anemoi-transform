@@ -12,8 +12,7 @@ import datetime
 import numpy as np
 import pytest
 
-from anemoi.transform import Field
-from anemoi.transform import FieldList
+from anemoi.transform import Field, FieldList
 
 
 @pytest.fixture

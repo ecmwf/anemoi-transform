@@ -14,3 +14,10 @@ try:
 except ImportError:  # pragma: no cover
     # Local copy or not installed with setuptools
     __version__ = "999"
+
+
+from .data import DataContainer
+from .fields import Field, FieldList
+from .frames import Frame
+
+__all__ = ["DataContainer", "Field", "FieldList", "Frame", "__version__"]

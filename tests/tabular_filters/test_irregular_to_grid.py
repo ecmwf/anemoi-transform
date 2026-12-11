@@ -286,8 +286,8 @@ def test_irregular_to_grid(mock_define_grid, small_grid, config, df, expected_ar
     assert len(result) == len(expected_times) * len(columns)
 
     for field in result:
-        param = field.parameter.variable()
-        vdt = pd.Timestamp(field.time.valid_datetime())
+        param = field.param
+        vdt = pd.Timestamp(field.valid_datetime)
         field_lats, field_lons = field.geography.latlons(flatten=True)
 
         assert param in columns

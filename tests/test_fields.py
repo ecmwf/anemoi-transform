@@ -7,10 +7,10 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-import earthkit.data as ekd
 import pytest
 
-from anemoi.transform.fields import FieldSelection, new_field_with_metadata
+from anemoi.transform import Field, FieldList
+from anemoi.transform.fields import FieldSelection
 from anemoi.transform.metadata import get_metadata
 
 from .utils import mock_field
@@ -18,19 +18,20 @@ from .utils import mock_field
 
 @pytest.fixture
 def sample_field():
-    return ekd.from_source("sample", "test.grib").to_fieldlist()[0]
+    return FieldList.from_source("sample", "test.grib")[0]
 
 
 def test_field_new_metadata(sample_field):
     """Test that a new field can be created with new metadata."""
-    new_field = new_field_with_metadata(sample_field, foo="bar")
+    # TODO: consider whether new_field_with_metadata should allow setting ekd field labels
+    new_field = Field.with_new_metadata(sample_field, foo="bar")
     assert new_field.get("labels.foo") == "bar"
 
 
 def test_field_update_metadata(sample_field):
     """Test that a new field can be created with updated metadata."""
     assert sample_field.parameter.variable() == "2t"
-    new_field = new_field_with_metadata(sample_field, param="foo")
+    new_field = Field.with_new_metadata(sample_field, param="foo")
     assert new_field.parameter.variable() == "foo"
 
 
@@ -39,14 +40,14 @@ def test_update_multiple_metadata(sample_field):
     """Test that we can update multiple metadata keys at once."""
     assert sample_field.metadata("param") == "2t"
     assert sample_field.metadata("centre") == "ecmf"
-    new_field = new_field_with_metadata(sample_field, param="foo", centre="bar")
+    new_field = Field.with_new_metadata(sample_field, param="foo", centre="bar")
     assert new_field.parameter.variable() == "foo"
     assert new_field.metadata("centre") == "bar"
 
 
 def test_metadata_in_new_field(sample_field):
     """Test that we can check if a key is in the metadata."""
-    new_field = new_field_with_metadata(sample_field, foo="bar")
+    new_field = Field.with_new_metadata(sample_field, foo="bar")
     assert new_field.get("labels.foo") == "bar"
 
 
@@ -54,20 +55,20 @@ def test_metadata_in_new_field(sample_field):
 def test_field_with_updated_metadata_has_same_keys(sample_field):
     """Test that updating existing metadata leaves the keys unchanged."""
     assert sample_field.metadata("param") == "2t"
-    new_field = new_field_with_metadata(sample_field, param="foo")
+    new_field = Field.with_new_metadata(sample_field, param="foo")
     assert new_field.parameter.variable() == "foo"
     assert new_field.metadata("param") == "foo"
 
 
 def test_field_adding_metadata_updates_keys(sample_field):
     """Test that adding a new metadata key is reflected in the keys."""
-    new_field = new_field_with_metadata(sample_field, foo="bar")
+    new_field = Field.with_new_metadata(sample_field, foo="bar")
     assert new_field.get("labels.foo") == "bar"
 
 
 def test_field_arbitrary_metadata_stored_as_label(sample_field):
     """Arbitrary keys are stored under the ``labels`` namespace and read back."""
-    new_field = new_field_with_metadata(sample_field, anemoi_origin="mars")
+    new_field = Field.with_new_metadata(sample_field, anemoi_origin="mars")
     assert new_field.get("labels.anemoi_origin") == "mars"
     assert new_field.labels == {"anemoi_origin": "mars"}
     assert get_metadata(new_field, "anemoi_origin") == "mars"
@@ -87,21 +88,21 @@ def test_levtype_translated_to_and_from_level_type(sample_field):
     assert get_metadata(sample_field, "levtype") == "sfc"
 
     # once a mapped key is set, levtype is read from the vertical component
-    renamed = new_field_with_metadata(sample_field, param="foo")
+    renamed = Field.with_new_metadata(sample_field, param="foo")
     assert renamed.vertical.level_type() == "surface"
     assert get_metadata(renamed, "levtype") == "sfc"
 
     for levtype, level_type in [("sfc", "surface"), ("pl", "pressure"), ("ml", "hybrid")]:
-        new_field = new_field_with_metadata(sample_field, levtype=levtype)
+        new_field = Field.with_new_metadata(sample_field, levtype=levtype)
         assert new_field.vertical.level_type() == level_type
         assert get_metadata(new_field, "levtype") == levtype
 
     # MARS files height above ground under sfc
-    new_field = new_field_with_metadata(sample_field, **{"vertical.level_type": "height_above_ground_level"})
+    new_field = Field.with_new_metadata(sample_field, **{"vertical.level_type": "height_above_ground_level"})
     assert get_metadata(new_field, "levtype") == "sfc"
 
     # level types without an equivalent are left unchanged
-    new_field = new_field_with_metadata(sample_field, levtype="o2d")
+    new_field = Field.with_new_metadata(sample_field, levtype="o2d")
     assert new_field.vertical.level_type() == "o2d"
     assert get_metadata(new_field, "levtype") == "o2d"
     assert get_metadata(new_field, "vertical.level_type") == "o2d"
@@ -109,21 +110,21 @@ def test_levtype_translated_to_and_from_level_type(sample_field):
 
 def test_field_arbitrary_metadata_accumulates(sample_field):
     """Successive calls add labels rather than replacing the whole namespace."""
-    new_field = new_field_with_metadata(sample_field, anemoi_origin="mars")
-    new_field = new_field_with_metadata(new_field, anemoi_extra="other")
+    new_field = Field.with_new_metadata(sample_field, anemoi_origin="mars")
+    new_field = Field.with_new_metadata(new_field, anemoi_extra="other")
     assert new_field.labels == {"anemoi_origin": "mars", "anemoi_extra": "other"}
 
 
 def test_field_component_key_passed_through(sample_field):
     """A component key is used as-is rather than being treated as a label."""
-    new_field = new_field_with_metadata(sample_field, **{"parameter.variable": "foo"})
+    new_field = Field.with_new_metadata(sample_field, **{"parameter.variable": "foo"})
     assert new_field.parameter.variable() == "foo"
     assert not new_field.labels
 
 
 def test_field_mixed_metadata_keys(sample_field):
     """MARS, component and arbitrary keys can be mixed in a single call."""
-    new_field = new_field_with_metadata(
+    new_field = Field.with_new_metadata(
         sample_field,
         param="foo",
         anemoi_origin="mars",
@@ -137,7 +138,7 @@ def test_field_mixed_metadata_keys(sample_field):
 @pytest.mark.parametrize("key", ["units", "parameter.units"])
 def test_field_units_keep_their_spelling(sample_field, key):
     """Units given as a string are also kept, as given, in the ``labels.units`` label."""
-    new_field = new_field_with_metadata(sample_field, **{key: "Pa"})
+    new_field = Field.with_new_metadata(sample_field, **{key: "Pa"})
     assert str(new_field.get("parameter.units")) == "pascal"
     assert new_field.get("labels.units") == "Pa"
 

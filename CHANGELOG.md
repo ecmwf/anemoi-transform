@@ -9,6 +9,25 @@ Please add your functional changes to the appropriate section in the PR.
 Keep it human-readable, your future self will thank you!
 
 
+## [0.6.0](https://github.com/ecmwf/anemoi-transform/compare/0.5.2...0.6.0) (2026-12-11)
+
+
+### ⚠ BREAKING CHANGES
+
+* update to earthkit 1.0 API ([#374](https://github.com/ecmwf/anemoi-transform/issues/374))
+
+### Features
+
+* Update to earthkit 1.0 API ([#374](https://github.com/ecmwf/anemoi-transform/issues/374)) ([4486794](https://github.com/ecmwf/anemoi-transform/commit/44867949fca9befd538c11427bd99fd37ec6c954))
+
+
+### Bug Fixes
+
+* Add grid information to output from irregular_to_grid ([#401](https://github.com/ecmwf/anemoi-transform/issues/401)) ([f47b959](https://github.com/ecmwf/anemoi-transform/commit/f47b959585cf9ad27771e376fb4429aa1bfef1e9))
+* Deterministic nearest-neighbour ties; remove unused UnstructuredGridFieldList ([#397](https://github.com/ecmwf/anemoi-transform/issues/397)) ([018d0ff](https://github.com/ecmwf/anemoi-transform/commit/018d0ff45621288fbd8e8d2e618ebb2560bacce6))
+* **filters:** Sample the whole window in night_mask ([#405](https://github.com/ecmwf/anemoi-transform/issues/405)) ([ca6b63e](https://github.com/ecmwf/anemoi-transform/commit/ca6b63efa2512ebd664006da57afee944b17e932))
+* Support pandas 3 and lift the pandas&lt;3 pin ([#406](https://github.com/ecmwf/anemoi-transform/issues/406)) ([80b4f4f](https://github.com/ecmwf/anemoi-transform/commit/80b4f4f8c1a93bbfd3ec7b500ed7eb233d003e43))
+
 ## [0.5.2](https://github.com/ecmwf/anemoi-transform/compare/0.5.1...0.5.2) (2026-11-26)
 
 

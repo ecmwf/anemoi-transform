@@ -7,18 +7,12 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-"""The wrapper ``Field`` / ``FieldList`` abstraction over earthkit-data.
-
-This module owns everything that pertains to fields and fieldlists: the
-wrapper classes themselves and their constructors (``FieldList.from_source``,
-``FieldList.concat``, ``Field.from_numpy``, ...). GRIB-specific routines
-live in :mod:`anemoi.transform.grib`; non-field earthkit-data utilities
-(dates, patterns, availability, temporary files, ...) are imported from
-``earthkit.data`` directly at their call sites.
-"""
+"""The ``Field`` and ``FieldList`` wrappers over earthkit-data."""
 
 import datetime
+import functools
 import logging
+import types
 import warnings
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
@@ -26,11 +20,11 @@ from typing import Any
 
 import earthkit.data as ekd
 import numpy as np
+import pandas as pd
 from earthkit.data import Field as _EkdField
 from earthkit.data import FieldList as _EkdFieldList
-from earthkit.data.core.order import build_remapping
 
-from anemoi.transform.data import DataContainer
+from anemoi.transform import _earthkit_fixes  # noqa: F401
 from anemoi.transform.metadata import key_to_component, mars_keys, mars_to_component, mars_value_to_component
 
 LOG = logging.getLogger(__name__)
@@ -38,48 +32,16 @@ LOG = logging.getLogger(__name__)
 # Sentinel returned by a Flavour when it has no value for a given metadata key.
 MISSING_METADATA = object()
 
-# Raw earthkit-data types, exposed under explicit names so they do not clash
-# with the wrapper ``Field`` / ``FieldList`` classes defined below (which are
-# the intended abstraction for gridded data collections).
 EarthkitField = _EkdField
 EarthkitFieldList = _EkdFieldList
 
-# earthkit 1.0rc12 compatibility shim (moved here from anemoi-datasets so that
-# earthkit-data internals are only ever touched in this module):
-# ``earthkit.data.utils.unique.build_remapping`` always returns ``None`` (bug).
-# Patch it to actually return the built remapping. Remove when fixed upstream.
-import earthkit.data.utils.unique as _ekd_unique  # noqa: E402
-
-if not getattr(_ekd_unique, "_build_remapping_patched", False):
-
-    def _patched_unique_build_remapping(remapping: Any, patch: Any) -> Any:
-        """Fixed version of ``earthkit.data.utils.unique.build_remapping``."""
-        if remapping is not None or patch is not None:
-            return build_remapping(remapping, patch)
-        return None
-
-    _ekd_unique.build_remapping = _patched_unique_build_remapping
-    _ekd_unique._build_remapping_patched = True
-
 
 def __getattr__(name: str) -> Any:
-    """Lazily re-export heavier / optional earthkit-data internals.
+    """Re-export earthkit-data classes that are only imported when used."""
+    if name == "XArrayFieldList":
+        from earthkit.data.readers.xarray.fieldlist import XArrayFieldList
 
-    Kept out of the eager import block so that importing
-    :mod:`anemoi.transform.fields` stays cheap; the underlying module is only
-    imported on first access (PEP 562).
-    """
-    _lazy = {
-        "XArrayFieldList": (
-            "earthkit.data.readers.xarray.fieldlist",
-            "XArrayFieldList",
-        ),
-    }
-    if name in _lazy:
-        import importlib
-
-        module_name, attr = _lazy[name]
-        return getattr(importlib.import_module(module_name), attr)
+        return XArrayFieldList
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -155,118 +117,146 @@ def _flatten_metadata(metadata: dict[str, Any], prefix: str = "") -> Iterator[tu
             yield full, value
 
 
-def _unwrap_field(field: "Field | _EkdField") -> _EkdField:
-    """Return the underlying earthkit field for either a wrapped or raw field."""
-    return field._field if isinstance(field, Field) else field
-
-
-def _unwrap_fieldlist(fieldlist: "FieldList | _EkdFieldList") -> _EkdFieldList:
-    """Return the underlying earthkit fieldlist for either a wrapped or raw fieldlist."""
-    return fieldlist._fieldlist if isinstance(fieldlist, FieldList) else fieldlist
-
-
-def _unwrap_any(value: Any) -> Any:
-    """Unwrap a value for consumption by earthkit-data, if it is a wrapped Field/FieldList.
-
-    Some earthkit-data sources (e.g. ``forcings``) take a field or fieldlist as
-    an argument to use as a template; they only know about raw earthkit-data
-    types, so any wrapper must be stripped before the value reaches them.
-    """
-    if isinstance(value, FieldList):
-        return _unwrap_fieldlist(value)
-    if isinstance(value, Field):
-        return _unwrap_field(value)
+def _wrap(value: Any) -> Any:
+    if isinstance(value, _EkdFieldList):
+        return FieldList(value)
+    if isinstance(value, _EkdField):
+        return Field(value)
     return value
 
 
-class Field:
-    """A thin, transparent wrapper around an earthkit-data field.
+def _unwrap(value: Any) -> Any:
+    if isinstance(value, _Wrapper):
+        return value._earthkit
+    return value
 
-    Attribute access that is not explicitly defined here is delegated to the
-    underlying earthkit field, so component accessors such as ``parameter``,
-    ``time``, ``geography``, ``vertical`` and ``ensemble`` remain available.
+
+def ensure_anemoi(data: Any) -> Any:
+    """Return ``data`` as a :class:`Field` or :class:`FieldList`.
+
+    Wrapped objects and pandas DataFrames are returned unchanged.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is neither a field, a fieldlist nor a DataFrame.
+    """
+    if isinstance(data, (_Wrapper, pd.DataFrame)):
+        return data
+    if isinstance(data, (_EkdField, _EkdFieldList)):
+        return _wrap(data)
+    raise TypeError(f"Expected a field, a fieldlist or a DataFrame, got {type(data)}")
+
+
+def ensure_earthkit(data: Any) -> Any:
+    """Return ``data`` as an earthkit-data field or fieldlist.
+
+    Earthkit-data objects and pandas DataFrames are returned unchanged.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` is neither a field, a fieldlist nor a DataFrame.
+    """
+    if isinstance(data, (_EkdField, _EkdFieldList, pd.DataFrame)):
+        return data
+    if isinstance(data, _Wrapper):
+        return data._earthkit
+    raise TypeError(f"Expected a field, a fieldlist or a DataFrame, got {type(data)}")
+
+
+def _pass_through(value: Any) -> Any:
+    if not isinstance(value, types.MethodType):
+        return _wrap(value)
+
+    @functools.wraps(value)
+    def method(*args: Any, **kwargs: Any) -> Any:
+        args = [_unwrap(arg) for arg in args]
+        kwargs = {key: _unwrap(arg) for key, arg in kwargs.items()}
+        return _wrap(value(*args, **kwargs))
+
+    return method
+
+
+class _Wrapper:
+    """Pass everything not defined here through to the wrapped earthkit-data object.
+
+    Values returned by earthkit-data are wrapped again, so that a wrapper never
+    gives back a raw earthkit-data field or fieldlist.
     """
 
-    def __init__(self, field: _EkdField | None = None):
-        """Wrap a raw earthkit-data field.
-
-        Parameters
-        ----------
-        field : earthkit.data.Field, optional
-            The underlying earthkit-data field.
-        """
-        self._field = field
+    def __init__(self, data: Any):
+        self._earthkit = data
 
     def __getattr__(self, name: str) -> Any:
-        """Delegate attribute access to the underlying earthkit field.
-
-        Only called when normal attribute lookup fails, so the wrapper's
-        own methods and properties take precedence.
-        """
-        if name == "_field":
+        if name.startswith("_"):
             raise AttributeError(name)
-        return getattr(self._field, name)
+        return _pass_through(getattr(self._earthkit, name))
 
-    @property
-    def name(self) -> str:
-        """The name of the field (the ``labels.name`` label).
+    def __eq__(self, other: Any) -> bool:
+        return self._earthkit is _unwrap(other)
 
-        The name is attached by a naming scheme (see
-        :mod:`anemoi.transform.naming`) or explicitly with
-        :meth:`with_name`; accessing it on a field that has not been
-        named is an error.
+    def __hash__(self) -> int:
+        return hash(self._earthkit)
+
+    def __repr__(self) -> str:
+        return f"{type(self).__name__}({self._earthkit!r})"
+
+
+# The operators earthkit-data defines on fields and fieldlists. Python looks
+# them up on the class, so __getattr__ does not see them.
+_OPERATORS = (
+    "__add__",
+    "__radd__",
+    "__sub__",
+    "__rsub__",
+    "__mul__",
+    "__rmul__",
+    "__truediv__",
+    "__rtruediv__",
+    "__floordiv__",
+    "__rfloordiv__",
+    "__mod__",
+    "__rmod__",
+    "__pow__",
+    "__rpow__",
+    "__neg__",
+    "__pos__",
+    "__lt__",
+    "__le__",
+    "__gt__",
+    "__ge__",
+    "__ne__",
+)
+
+
+def _operator(name: str) -> Any:
+    def method(self: _Wrapper, *args: Any) -> Any:
+        return _wrap(getattr(self._earthkit, name)(*[_unwrap(arg) for arg in args]))
+
+    method.__name__ = name
+    return method
+
+
+for _name in _OPERATORS:
+    setattr(_Wrapper, _name, _operator(_name))
+
+
+class _FieldWrapper(_Wrapper):
+    """A wrapped earthkit-data field."""
+
+    def set(self, *args: Any, **kwargs: Any) -> "Field":
+        """Return a new field with the given components overridden.
+
+        Same as :meth:`earthkit.data.Field.set`, but also accepts the
+        ``proc.time_value`` / ``proc.time_method`` keys (e.g.
+        ``proc.time_method="accum"`` with ``proc.time_value=timedelta(hours=6)``).
         """
-        name = self._field.get("labels.name", default=None)
-        if name is None:
-            raise ValueError(f"Field has no name (labels.name not set): {self._field}")
-        return name
-
-    @property
-    def valid_datetime(self) -> datetime.datetime:
-        """The valid datetime of the field (``time.valid_datetime``), timezone-naive."""
-        value = self._field.get("time.valid_datetime", default=None)
-        if value is None:
-            raise ValueError(f"Field has no valid datetime: {self._field}")
-        assert isinstance(value, datetime.datetime), f"Expected a datetime, got {type(value)}: {value!r}"
-        assert value.tzinfo is None, f"Expected a timezone-naive datetime, got {value!r}"
-        return value
-
-    @property
-    def param(self) -> str:
-        """The variable name of the field (``parameter.variable``)."""
-        value = self._field.get("parameter.variable", default=None)
-        if value is None:
-            raise ValueError(f"Field has no variable name: {self._field}")
-        return value
-
-    @property
-    def number(self) -> int:
-        """The ensemble member of the field (``ensemble.member``), as an int.
-
-        ``ensemble.member`` is set for any source (not only GRIB, unlike
-        ``metadata.number``) and is a string in earthkit-data 1.x. Fields
-        that carry no ensemble information are member 0, following the
-        convention used throughout the pipelines.
-        """
-        member = self._field.get("ensemble.member", default=None)
-        return 0 if member is None else int(member)
-
-    # === forwarded methods for Field class
-
-    def set(self, *args, **kwargs) -> "Field":
-        """Return a new :class:`Field` with the given components overridden.
-
-        Thin forward of :meth:`earthkit.data.Field.set` that re-wraps the
-        result, with one addition: ``proc.time_value`` / ``proc.time_method``
-        keys are supported (e.g. ``proc.time_method="accum"`` with
-        ``proc.time_value=timedelta(hours=6)`` for a 6h accumulation).
-        earthkit-data 1.0 does not implement ``set()`` on the ``proc``
-        component, so these are routed through
-        :meth:`earthkit.data.Field.from_field` with a rebuilt ``Proc``
-        component instead.
-        """
+        args = [_unwrap(arg) for arg in args]
+        kwargs = {key: _unwrap(arg) for key, arg in kwargs.items()}
+        # earthkit fix (earthkit-data 1.4.0): set() is not implemented for the proc component.
         proc = {key[len("proc.time_") :]: kwargs.pop(key) for key in list(kwargs) if key.startswith("proc.time_")}
-        result = self._field.set(*args, **kwargs) if (args or kwargs) else self._field
+        result = self._earthkit.set(*args, **kwargs) if (args or kwargs) else self._earthkit
         if proc:
             from earthkit.data.field.component.proc import Proc
 
@@ -288,40 +278,35 @@ class Field:
                     result._private[key] = value
         return Field(result)
 
-    def get(self, *args, **kwargs) -> Any:
-        """Get a metadata value by component path (e.g. ``"vertical.level"``).
 
-        Thin forward of :meth:`earthkit.data.Field.get`.
-        """
-        return self._field.get(*args, **kwargs)
+class _FieldListWrapper(_Wrapper):
+    """A wrapped earthkit-data fieldlist."""
 
-    def to_numpy(self, *args, **kwargs) -> Any:
-        """Return the field values as a numpy array.
+    def __init__(self, data: Any = None):
+        super().__init__(data if data is not None else ekd.create_fieldlist())
 
-        Thin forward of :meth:`earthkit.data.Field.to_numpy`.
-        """
-        return self._field.to_numpy(*args, **kwargs)
+    def __len__(self) -> int:
+        return len(self._earthkit)
 
-    # ===
+    def __getitem__(self, index: Any) -> Any:
+        return _wrap(self._earthkit[index])
+
+    def __iter__(self) -> Iterator["Field"]:
+        return (_wrap(field) for field in self._earthkit)
+
+    def to_fieldlist(self) -> "FieldList":
+        """Return self."""
+        # earthkit fix (earthkit-data 1.4.0): see FieldList.from_source().
+        return self
+
+
+class FieldAPI:
+    """Constructors for :class:`Field`."""
+
     @classmethod
     def from_components(cls, **kwargs: Any) -> "Field":
-        """Create a new field from its components.
-
-        This is a thin wrapper around :meth:`earthkit.data.Field.from_components`
-        that returns a wrapped :class:`Field`.
-
-        Parameters
-        ----------
-        **kwargs : Any
-            The components of the field (e.g. ``values``, ``parameter``,
-            ``geography``, ``time``, ``labels``, ...).
-
-        Returns
-        -------
-        Field
-            The new field created from the given components.
-        """
-        return cls(_EkdField.from_components(**kwargs))
+        """Create a new field from its components (see :meth:`earthkit.data.Field.from_components`)."""
+        return cls(_EkdField.from_components(**{key: _unwrap(value) for key, value in kwargs.items()}))
 
     @classmethod
     def from_numpy(cls, array: np.ndarray, *, template: "Field", name=None, **metadata: Any) -> "Field":
@@ -354,7 +339,7 @@ class Field:
         Field
             The new field created from the numpy array and template.
         """
-        result = cls(_unwrap_field(template).set(**{"data.values": array}))
+        result = cls(ensure_earthkit(template).set(**{"data.values": array}))
 
         if metadata:
             result = cls.with_new_metadata(result, **metadata)
@@ -397,10 +382,10 @@ class Field:
         for key, value in _flatten_metadata(metadata):
             component = metadata_key(key, default=key_to_component(key))
             components[component] = mars_value_to_component(key, value)
+        # earthkit fix (earthkit-data 1.4.0): pint does not keep the spelling of units ("Pa" reads back as "pascal").
         if isinstance(components.get("parameter.units"), str):
             components.setdefault("labels.units", components["parameter.units"])
-        template = template if isinstance(template, cls) else cls(template)
-        return template.set(**components)
+        return ensure_anemoi(template).set(**components)
 
     @classmethod
     def with_name(cls, field: "Field", name: str) -> "Field":
@@ -418,7 +403,7 @@ class Field:
         Field
             The new named field.
         """
-        return cls(_unwrap_field(field).set(**{"labels.name": name}))
+        return cls(ensure_earthkit(field).set(**{"labels.name": name}))
 
     @classmethod
     def with_valid_datetime(cls, template: "Field", date: Any) -> "Field":
@@ -440,7 +425,7 @@ class Field:
             The new field with the provided valid datetime and a step of 0.
         """
         return cls(
-            _unwrap_field(template).set(
+            ensure_earthkit(template).set(
                 **{
                     "time.valid_datetime": date,
                     "time.step": datetime.timedelta(hours=0),
@@ -467,7 +452,7 @@ class Field:
             The new field with the provided latitudes and longitudes.
         """
         return cls(
-            _unwrap_field(template).set(
+            ensure_earthkit(template).set(
                 **{
                     "geography.latitudes": latitudes,
                     "geography.longitudes": longitudes,
@@ -497,72 +482,36 @@ class Field:
         Field
             The new field with the flavour's metadata applied.
         """
-        raw = _unwrap_field(field)
-        wrapped = field if isinstance(field, Field) else cls(raw)
+        field = ensure_anemoi(field)
         overrides = {}
         for key in flavour.keys():
-            value = flavour(key, wrapped)
+            value = flavour(key, field)
             if value is not MISSING_METADATA:
                 overrides[metadata_key(key, default=f"metadata.{key}")] = mars_value_to_component(key, value)
 
         if not overrides:
-            return wrapped
-        return cls(raw.set(**overrides))
+            return field
+        return field.set(**overrides)
 
 
-class FieldList(DataContainer):
-    """A thin, transparent wrapper around an earthkit-data fieldlist.
-
-    Iterating or indexing a :class:`FieldList` yields :class:`Field` objects.
-    Attribute access that is not explicitly defined here is delegated to the
-    underlying earthkit fieldlist.
-    """
-
-    def __init__(self, fieldlist: _EkdFieldList | None = None):
-        """Wrap a raw earthkit-data fieldlist.
-
-        Parameters
-        ----------
-        fieldlist : earthkit.data.FieldList, optional
-            The underlying earthkit-data fieldlist. When omitted, the
-            fieldlist is empty.
-        """
-        self._fieldlist = fieldlist if fieldlist is not None else ekd.create_fieldlist()
-        self._fields: list[Field] | None = None
-
-    @property
-    def _underlying(self) -> _EkdFieldList:
-        """The underlying earthkit-data fieldlist (see :class:`DataContainer`)."""
-        return self._fieldlist
-
-    @property
-    def _wrapped(self) -> list[Field]:
-        """The fields as wrapped :class:`Field` objects (built lazily, cached)."""
-        if self._fields is None:
-            self._fields = [f if isinstance(f, Field) else Field(f) for f in self._fieldlist]
-        return self._fields
+class FieldListAPI:
+    """Constructors for :class:`FieldList`."""
 
     @classmethod
-    def from_fields(cls, fields: list[Field]) -> "FieldList":
+    def from_fields(cls, fields: list["Field"]) -> "FieldList":
         """Create a :class:`FieldList` from a list of fields.
 
         Parameters
         ----------
         fields : list of Field
-            The fields (wrapped or raw) to build the fieldlist from. The
-            identity of wrapped fields is preserved: indexing the result
-            returns the same objects.
+            The fields (wrapped or raw) to build the fieldlist from.
 
         Returns
         -------
         FieldList
             The new fieldlist.
         """
-        fields = [f if isinstance(f, Field) else Field(f) for f in fields]
-        result = cls(ekd.create_fieldlist([f._field for f in fields]))
-        # Preserve the identity of the provided fields.
-        result._fields = fields
-        return result
+        return cls(_EkdFieldList.from_fields([ensure_earthkit(f) for f in fields]))
 
     @classmethod
     def from_dicts(cls, dicts: list[dict]) -> "FieldList":
@@ -605,13 +554,11 @@ class FieldList(DataContainer):
         FieldList
             The new fieldlist.
         """
-        args = tuple(_unwrap_any(a) for a in args)
-        kwargs = {k: _unwrap_any(v) for k, v in kwargs.items()}
+        args = tuple(_unwrap(a) for a in args)
+        kwargs = {k: _unwrap(v) for k, v in kwargs.items()}
         result = ekd.from_source(name, *args, **kwargs)
-        # Calling .to_fieldlist() on a value that is already a FieldList
-        # (e.g. when a source is mocked in tests) can corrupt some
-        # lazily-computed fields (observed with the "forcings" source), so
-        # only convert when the source hasn't already produced one.
+        # earthkit fix (earthkit-data 1.4.0): calling .to_fieldlist() on a FieldList can corrupt lazily
+        # computed fields (seen with the "forcings" source).
         if not isinstance(result, _EkdFieldList):
             result = result.to_fieldlist()
         return cls(result)
@@ -633,76 +580,18 @@ class FieldList(DataContainer):
         FieldList
             The concatenated fieldlist.
         """
-        result = ekd.concat(*[_unwrap_fieldlist(arg) for arg in args])
-        # See the comment in from_source(): avoid a redundant .to_fieldlist()
-        # call, which can corrupt already-materialised fields.
+        result = ekd.concat(*[ensure_earthkit(arg) for arg in args])
         if not isinstance(result, _EkdFieldList):
             result = result.to_fieldlist()
         return cls(result)
 
-    def to_fieldlist(self) -> "FieldList":
-        """Return self.
 
-        Without this, ``.to_fieldlist()`` (a common idiom for normalising an
-        earthkit-data source into a fieldlist) would fall through to
-        ``__getattr__`` and delegate to the underlying earthkit fieldlist,
-        silently unwrapping this object back into a raw earthkit type.
-        """
-        return self
+class Field(FieldAPI, _FieldWrapper):
+    """A thin wrapper around an earthkit-data field."""
 
-    def sel(self, *args, **kwargs) -> "FieldList":
-        """Select a subset of the fields.
 
-        Thin forward of :meth:`earthkit.data.FieldList.sel` that re-wraps
-        the result.
-
-        Parameters
-        ----------
-        *args : Any
-            Positional arguments for ``sel``.
-        **kwargs : Any
-            Selection criteria, keyed by component path (e.g.
-            ``sel(**{"labels.name": "2t"})``).
-
-        Returns
-        -------
-        FieldList
-            The selected fields.
-        """
-        return FieldList(self._fieldlist.sel(*args, **kwargs))
-
-    def order_by(self, *args, **kwargs) -> "FieldList":
-        """Order the fields.
-
-        Thin forward of :meth:`earthkit.data.FieldList.order_by` that
-        re-wraps the result.
-
-        Parameters
-        ----------
-        *args : Any
-            Ordering keys, as component paths (e.g.
-            ``order_by("labels.name")``).
-        **kwargs : Any
-            Additional ordering options.
-
-        Returns
-        -------
-        FieldList
-            The ordered fields.
-        """
-        return FieldList(self._fieldlist.order_by(*args, **kwargs))
-
-    def __len__(self) -> int:
-        """Return the number of fields."""
-        return len(self._fieldlist)
-
-    def __getitem__(self, index: int) -> Field:
-        """Return the field at ``index``, as a wrapped :class:`Field`."""
-        return self._wrapped[index]
-
-    def __iter__(self):
-        """Iterate over the fields, as wrapped :class:`Field` objects."""
-        return iter(self._wrapped)
+class FieldList(FieldListAPI, _FieldListWrapper):
+    """A thin wrapper around an earthkit-data fieldlist; indexing and iterating give :class:`Field` objects."""
 
 
 class Flavour(ABC):
@@ -797,13 +686,7 @@ class FieldSelection:
             return False
 
 
-# --------------------------------------------------------------------------- #
-# Deprecated free-function API.
-#
-# Kept so that downstream packages (anemoi-datasets, anemoi-inference) can
-# migrate to the Field / FieldList wrappers at their own pace. They accept
-# wrapped or raw fields and, as before, return raw earthkit-data objects.
-# --------------------------------------------------------------------------- #
+# Deprecated: kept until anemoi-datasets and anemoi-inference use the wrappers.
 
 
 def _warn_deprecated(old: str, new: str) -> None:
@@ -814,75 +697,55 @@ def _warn_deprecated(old: str, new: str) -> None:
     )
 
 
-def _legacy_with_metadata(template: Any, **metadata: Any) -> _EkdField:
-    components = {key_to_component(key): mars_value_to_component(key, value) for key, value in metadata.items()}
-    if isinstance(components.get("parameter.units"), str):
-        components.setdefault("labels.units", components["parameter.units"])
-    return _unwrap_field(template).set(**components)
-
-
 def new_fieldlist_from_list(fields: list) -> _EkdFieldList:
     """Deprecated: use :meth:`FieldList.from_fields`."""
     _warn_deprecated("new_fieldlist_from_list", "FieldList.from_fields()")
-    return ekd.create_fieldlist([_unwrap_field(f) for f in fields])
+    return ensure_earthkit(FieldList.from_fields(fields))
 
 
 def new_empty_fieldlist() -> _EkdFieldList:
     """Deprecated: use ``FieldList()``."""
     _warn_deprecated("new_empty_fieldlist", "FieldList()")
-    return ekd.create_fieldlist()
+    return ensure_earthkit(FieldList())
 
 
 def new_field_from_numpy(array: np.ndarray, *, template: Any, **metadata: Any) -> _EkdField:
     """Deprecated: use :meth:`Field.from_numpy`."""
     _warn_deprecated("new_field_from_numpy", "Field.from_numpy()")
-    new_data = _unwrap_field(template).set(**{"data.values": array})
-    if not metadata:
-        return new_data
-    return _legacy_with_metadata(new_data, **metadata)
+    return ensure_earthkit(Field.from_numpy(array, template=template, **metadata))
 
 
 def new_field_with_valid_datetime(template: Any, date: Any) -> _EkdField:
     """Deprecated: use :meth:`Field.with_valid_datetime`."""
     _warn_deprecated("new_field_with_valid_datetime", "Field.with_valid_datetime()")
-    template = _unwrap_field(template)
-    time = template.time.set(valid_datetime=date, step=datetime.timedelta(hours=0))
-    return template.set(time=time)
+    return ensure_earthkit(Field.with_valid_datetime(template, date))
 
 
 def new_field_with_metadata(template: Any, **metadata: Any) -> _EkdField:
     """Deprecated: use :meth:`Field.with_new_metadata`."""
     _warn_deprecated("new_field_with_metadata", "Field.with_new_metadata()")
-    return _legacy_with_metadata(template, **metadata)
+    return ensure_earthkit(Field.with_new_metadata(template, **metadata))
 
 
 def new_field_with_units(template: Any, units: str) -> _EkdField:
     """Deprecated: use :meth:`Field.with_new_metadata`."""
     _warn_deprecated("new_field_with_units", "Field.with_new_metadata()")
-    return _legacy_with_metadata(template, units=units)
+    return ensure_earthkit(Field.with_new_metadata(template, units=units))
 
 
 def new_field_from_latitudes_longitudes(template: Any, latitudes: np.ndarray, longitudes: np.ndarray) -> _EkdField:
     """Deprecated: use :meth:`Field.from_latitudes_longitudes`."""
     _warn_deprecated("new_field_from_latitudes_longitudes", "Field.from_latitudes_longitudes()")
-    return _unwrap_field(template).set(**{"geography.latitudes": latitudes, "geography.longitudes": longitudes})
+    return ensure_earthkit(Field.from_latitudes_longitudes(template, latitudes, longitudes))
 
 
 def new_field_from_grid(template: Any, grid: Any) -> _EkdField:
     """Deprecated: use :meth:`Field.from_latitudes_longitudes`."""
     _warn_deprecated("new_field_from_grid", "Field.from_latitudes_longitudes()")
-    latitudes, longitudes = grid.latlon()
-    return _unwrap_field(template).set(**{"geography.latitudes": latitudes, "geography.longitudes": longitudes})
+    return ensure_earthkit(Field.from_latitudes_longitudes(template, *grid.latlon()))
 
 
-def new_flavoured_field(field: Any, flavour: Flavour) -> _EkdField:
+def new_flavoured_field(field: Any, flavour: "Flavour") -> _EkdField:
     """Deprecated: use :meth:`Field.flavoured`."""
     _warn_deprecated("new_flavoured_field", "Field.flavoured()")
-    metadata = {}
-    for key in flavour.keys():
-        value = flavour(key, field)
-        if value is not MISSING_METADATA:
-            metadata[key] = value
-    if not metadata:
-        return _unwrap_field(field)
-    return _legacy_with_metadata(field, **metadata)
+    return ensure_earthkit(Field.flavoured(field, flavour))

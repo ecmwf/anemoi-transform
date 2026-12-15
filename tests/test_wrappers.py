@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from anemoi.transform import Field, FieldList
+from anemoi.transform.fields import ensure_earthkit
 
 
 @pytest.fixture
@@ -36,7 +37,7 @@ def test_new_fieldlist_from_list(fieldlist):
     assert isinstance(result, FieldList)
     assert len(result) == len(fields)
     # ensure using the same objects (not copies)
-    assert all(id(f) == id(r) for f, r in zip(fields, result))
+    assert all(ensure_earthkit(f) is ensure_earthkit(r) for f, r in zip(fields, result))
 
 
 def test_new_empty_fieldlist():

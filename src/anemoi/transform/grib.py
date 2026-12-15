@@ -19,8 +19,7 @@ packages allowed to import ``earthkit.data``.
 import logging
 from typing import Any
 
-from anemoi.transform.fields import _unwrap_field
-from anemoi.transform.metadata import is_computed_forcing
+from anemoi.transform.fields import ensure_earthkit
 
 LOG = logging.getLogger(__name__)
 
@@ -68,7 +67,7 @@ class _GribOutput:
         metadata = {**(metadata or {}), **kwargs}
         GribEncoder().encode(
             values=values,
-            template=_unwrap_field(template) if template is not None else None,
+            template=ensure_earthkit(template) if template is not None else None,
             check_nans=check_nans,
             metadata=metadata,
             missing_value=missing_value,
@@ -127,7 +126,7 @@ def grib_handle(field: Any) -> Any:
     if handle is not None:
         return handle
 
-    raw = _unwrap_field(field)
+    raw = ensure_earthkit(field)
     get_grib = getattr(raw, "_get_grib", None)
     if get_grib is not None:
         grib = get_grib(strict=True)
@@ -140,98 +139,3 @@ def grib_handle(field: Any) -> Any:
             return handle
 
     raise ValueError(f"Field is not backed by a GRIB message: {field}")
-
-
-def grib_message(field: Any) -> Any:
-    """Return the GRIB message behind a field, also after filters changed it, or None for fields not from GRIB.
-
-    Filters (``set()``) mask the single raw GRIB keys of a field; the message
-    behind it still has them.
-
-    Parameters
-    ----------
-    field : Field
-        The (wrapped or raw) field.
-
-    Returns
-    -------
-    Any
-        The GRIB message, or None for fields not backed by one (e.g. xarray
-        fields, computed forcings).
-
-    Raises
-    ------
-    RuntimeError
-        If earthkit-data no longer has the accessor, rather than silently
-        reading no GRIB keys.
-    """
-    raw = _unwrap_field(field)
-    # Private, but earthkit-data has no public route to the GRIB keys that set() masked: its GRIB encoder uses it too
-    get_grib = getattr(raw, "_get_grib", None)
-    if get_grib is not None:
-        return get_grib()
-    if raw.get(collections="metadata.ls") and not is_computed_forcing(raw):
-        raise RuntimeError(f"earthkit-data has no Field._get_grib(): cannot read the GRIB keys of {raw}")
-    return None
-
-
-def grib_key(field: Any, key: str) -> Any:
-    """Return a raw GRIB key, from the field's GRIB message when filters mask the single key.
-
-    Parameters
-    ----------
-    field : Field
-        The (wrapped or raw) field.
-    key : str
-        The GRIB key (e.g. ``"stepTypeForConversion"``).
-
-    Returns
-    -------
-    Any
-        The value, or None if the field has no such key.
-    """
-    value = field.get(f"metadata.{key}", default=None)
-    if value is None and (grib := grib_message(field)) is not None:
-        value = grib.get(key, default=None)
-    return value
-
-
-def raw_key(field: Any, key: str, collection: str) -> Any:
-    """Return a raw GRIB key, from the ``metadata.<collection>`` namespace when filters mask the single key.
-
-    Parameters
-    ----------
-    field : Field
-        The (wrapped or raw) field.
-    key : str
-        The GRIB key (e.g. ``"paramId"``).
-    collection : str
-        The eccodes namespace holding the key (e.g. ``"parameter"``, ``"time"``).
-
-    Returns
-    -------
-    Any
-        The value, or None if the field has no such key.
-    """
-    value = field.get(f"metadata.{key}", default=None)
-    if value is None:
-        value = (field.get(collections=f"metadata.{collection}") or {}).get(key)
-    return value
-
-
-def grib_level_type(grib: Any) -> Any:
-    """Return the earthkit-data level type decoded from a GRIB message.
-
-    Parameters
-    ----------
-    grib : Any
-        The GRIB message (see :func:`grib_message`).
-
-    Returns
-    -------
-    Any
-        The level type of the message's vertical component.
-    """
-    from earthkit.data.field.grib.vertical import GribVerticalBuilder
-
-    return GribVerticalBuilder.build(grib).component.level_type()

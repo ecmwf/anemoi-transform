@@ -13,6 +13,7 @@ import numpy as np
 import pytest
 
 from anemoi.transform import FieldList
+from anemoi.transform.fields import ensure_earthkit
 from anemoi.transform.grib import grib_handle, new_grib_output
 
 
@@ -34,19 +35,19 @@ def test_grib_handle_returns_handle(sample_field):
 def test_grib_handle_accepts_raw_field(sample_field):
     """``grib_handle`` accepts both a wrapped ``Field`` and a raw earthkit field."""
     from_wrapped = grib_handle(sample_field)
-    from_raw = grib_handle(sample_field._field)
+    from_raw = grib_handle(ensure_earthkit(sample_field))
     assert from_wrapped.get("edition") == from_raw.get("edition")
 
 
 def test_grib_handle_raises_for_non_grib():
     """``grib_handle`` raises for a field that is not backed by a GRIB message."""
 
-    class _NotGrib:
-        def _get_grib(self, strict=True):
-            return None
+    field = FieldList.from_dicts(
+        [{"values": np.zeros(2), "geography": {"latitudes": [0.0, 1.0], "longitudes": [0.0, 1.0]}}]
+    )[0]
 
     with pytest.raises(ValueError, match="not backed by a GRIB message"):
-        grib_handle(_NotGrib())
+        grib_handle(field)
 
 
 def test_new_grib_output_roundtrip(sample_field, tmp_path):

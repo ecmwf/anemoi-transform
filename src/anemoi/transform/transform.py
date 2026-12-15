@@ -9,11 +9,16 @@
 
 
 from abc import ABC, ABCMeta, abstractmethod
-from typing import Any, Callable, TypeVar
+from typing import Any, Callable, TypeAlias, TypeVar
 
-from anemoi.transform.data import DataContainer
+import pandas as pd
+
+from anemoi.transform.fields import EarthkitFieldList, FieldList
 
 T = TypeVar("T", bound="Transform")
+
+# EarthkitFieldList is accepted until callers use the wrappers.
+DataContainer: TypeAlias = FieldList | EarthkitFieldList | pd.DataFrame
 
 
 class _TransformMetaClass(ABCMeta):

@@ -18,28 +18,22 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from anemoi.transform import Field, FieldList, Frame
-from anemoi.transform.fields import EarthkitFieldList, FieldSelection, _legacy_with_metadata, _unwrap_field
+from anemoi.transform.fields import EarthkitFieldList, Field, FieldList, FieldSelection, ensure_anemoi, ensure_earthkit
 from anemoi.transform.transform import Transform
 
 LOG = logging.getLogger(__name__)
 
 
-def _preserve_earthkit_type(method: Callable) -> Callable:
-    """Deprecated: return a raw earthkit-data fieldlist when given one.
-
-    Callers that have not yet migrated to :class:`~anemoi.transform.fields.FieldList`
-    pass raw earthkit-data fieldlists and expect raw ones back.
-    """
+def _accept_earthkit(method: Callable) -> Callable:
+    """Deprecated: let a filter take a raw earthkit-data fieldlist, and give one back."""
 
     @functools.wraps(method)
     def wrapper(self: Any, data: Any, *args: Any, **kwargs: Any) -> Any:
-        result = method(self, data, *args, **kwargs)
-        if isinstance(data, EarthkitFieldList) and isinstance(result, FieldList):
-            return result._underlying
-        return result
+        if not isinstance(data, EarthkitFieldList):
+            return method(self, data, *args, **kwargs)
+        result = method(self, ensure_anemoi(data), *args, **kwargs)
+        return ensure_earthkit(result) if isinstance(result, FieldList) else result
 
-    wrapper._earthkit_type_preserving = True
     return wrapper
 
 
@@ -49,61 +43,8 @@ class Filter(Transform):
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)
         for name in ("forward", "backward"):
-            method = cls.__dict__.get(name)
-            if callable(method) and not getattr(method, "_earthkit_type_preserving", False):
-                setattr(cls, name, _preserve_earthkit_type(method))
-
-
-def _preserve_frame_type(method: Callable) -> Callable:
-    """Wrap a raw-``DataFrame`` filter method so it also accepts/returns :class:`Frame`.
-
-    When called with a :class:`~anemoi.transform.frames.Frame`, the underlying
-    pandas ``DataFrame`` is unwrapped, the wrapped method runs on it, and a
-    ``DataFrame`` result is re-wrapped as a ``Frame``. When called with a raw
-    ``pd.DataFrame`` (or anything else), the method runs unchanged and the result
-    type is preserved. This lets a ``Frame`` flow through a tabular pipeline
-    end-to-end without changing filter bodies or the raw-``DataFrame`` contract
-    that existing callers and tests rely on.
-    """
-
-    def _propagate_attrs(data: Any, result: Any) -> Any:
-        # pandas propagates DataFrame.attrs inconsistently; carry them over
-        # explicitly (e.g. the origin attached by the dataset-create actions)
-        # without overwriting anything the filter set itself.
-        if isinstance(data, pd.DataFrame) and isinstance(result, pd.DataFrame):
-            for k, v in data.attrs.items():
-                result.attrs.setdefault(k, v)
-        return result
-
-    @functools.wraps(method)
-    def wrapper(self: Any, data: Any, *args: Any, **kwargs: Any) -> Any:
-        if isinstance(data, Frame):
-            frame = data.to_pandas()
-            result = _propagate_attrs(frame, method(self, frame, *args, **kwargs))
-            return Frame.from_pandas(result) if isinstance(result, pd.DataFrame) else result
-        return _propagate_attrs(data, method(self, data, *args, **kwargs))
-
-    wrapper._frame_type_preserving = True
-    return wrapper
-
-
-class TabularFilter(Filter):
-    """A filter that transforms tabular data (a pandas ``DataFrame``).
-
-    Subclasses implement ``forward`` (and optionally ``backward``) operating on a
-    raw :class:`pandas.DataFrame`, exactly as before. This base transparently also
-    accepts and returns an :class:`~anemoi.transform.frames.Frame` (the tabular
-    counterpart of :class:`~anemoi.transform.fields.FieldList`), so tabular data
-    can flow through a pipeline as a ``Frame`` — while a raw ``DataFrame`` in still
-    yields a raw ``DataFrame`` out, preserving the existing contract.
-    """
-
-    def __init_subclass__(cls, **kwargs: Any) -> None:
-        super().__init_subclass__(**kwargs)
-        for name in ("forward", "backward"):
-            method = cls.__dict__.get(name)
-            if method is not None and not getattr(method, "_frame_type_preserving", False):
-                setattr(cls, name, _preserve_frame_type(method))
+            if callable(cls.__dict__.get(name)):
+                setattr(cls, name, _accept_earthkit(cls.__dict__[name]))
 
 
 class DispatchingFilter(Transform):
@@ -139,18 +80,14 @@ class DispatchingFilter(Transform):
         return self.forward_fields(data)
 
     @forward.register
-    def _(self, data: EarthkitFieldList) -> FieldList:
-        # Deprecated: raw earthkit-data fieldlists are accepted (and returned) until callers wrap them.
-        result = self.forward_fields(FieldList(data))
-        return result._underlying if isinstance(result, FieldList) else result
+    def _(self, data: EarthkitFieldList) -> EarthkitFieldList:
+        # Deprecated: raw earthkit-data fieldlists are accepted until callers use the wrappers.
+        result = self.forward_fields(ensure_anemoi(data))
+        return ensure_earthkit(result) if isinstance(result, FieldList) else result
 
     @forward.register
     def _(self, data: pd.DataFrame) -> pd.DataFrame:
         return self.forward_tabular(data)
-
-    @forward.register
-    def _(self, data: Frame) -> Frame:
-        return Frame.from_pandas(self.forward_tabular(data.to_pandas()))
 
     def forward_fallback(self, data: Any) -> Any:
         raise TypeError(f"No forward method for {type(data)}")
@@ -170,18 +107,14 @@ class DispatchingFilter(Transform):
         return self.backward_fields(data)
 
     @backward.register
-    def _(self, data: EarthkitFieldList) -> FieldList:
-        # Deprecated: raw earthkit-data fieldlists are accepted (and returned) until callers wrap them.
-        result = self.backward_fields(FieldList(data))
-        return result._underlying if isinstance(result, FieldList) else result
+    def _(self, data: EarthkitFieldList) -> EarthkitFieldList:
+        # Deprecated: raw earthkit-data fieldlists are accepted until callers use the wrappers.
+        result = self.backward_fields(ensure_anemoi(data))
+        return ensure_earthkit(result) if isinstance(result, FieldList) else result
 
     @backward.register
     def _(self, data: pd.DataFrame) -> pd.DataFrame:
         return self.backward_tabular(data)
-
-    @backward.register
-    def _(self, data: Frame) -> Frame:
-        return Frame.from_pandas(self.backward_tabular(data.to_pandas()))
 
     def backward_fallback(self, data: Any) -> Any:
         raise NotImplementedError(f"No backward method for {type(data)}")
@@ -255,8 +188,7 @@ class SingleFieldFilter(Filter):
 
     def new_field_from_numpy(self, array: np.ndarray, *, template: Field, **metadata: Any) -> Field:
         """Deprecated: use :meth:`anemoi.transform.Field.from_numpy`."""
-        new_data = _unwrap_field(template).set(**{"data.values": array})
-        return Field(_legacy_with_metadata(new_data, **metadata) if metadata else new_data)
+        return Field.from_numpy(array, template=template, **metadata)
 
     def _validate_inputs(self) -> None:
         if not self.required_inputs:

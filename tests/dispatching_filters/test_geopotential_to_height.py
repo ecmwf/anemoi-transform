@@ -26,7 +26,9 @@ OROG_VALUES = np.array([[243.87788459, 1892.45371246], [427.80215359, 156.928733
 
 @pytest.fixture
 def orog_source(test_source):
-    OROG_SPEC = [{"parameter.variable": "orog", "data.values": OROG_VALUES, **MOCK_FIELD_METADATA}]
+    OROG_SPEC = [
+        {"parameter.variable": "orog", "parameter.units": "m", "data.values": OROG_VALUES, **MOCK_FIELD_METADATA}
+    ]
     return test_source(OROG_SPEC)
 
 

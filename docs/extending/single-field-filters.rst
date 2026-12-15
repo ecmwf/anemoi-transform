@@ -19,8 +19,8 @@ reversible filters).
       -  Must be implemented by subclasses through ``forward_transform``
          method.
       -  Processes each field individually.
-      -  (To create fields from NumPy arrays, the
-         ``new_field_from_numpy`` method can be used).
+      -  (To create fields from NumPy arrays, use
+         ``Field.from_numpy`` from ``anemoi.transform``).
 
       Example implementation:
 
@@ -28,7 +28,7 @@ reversible filters).
 
          def forward_transform(self, field):
              transformed_data = field.to_numpy() * 2
-             return self.new_field_from_numpy(transformed_data, template=field)
+             return Field.from_numpy(transformed_data, template=field)
 
 -  **Backward Transform (Optional)**
 
@@ -85,7 +85,7 @@ transform and selection methods, e.g.
 
        def forward_transform(self, field):
            # self.scale_factor is available (passed in through the constructor kwargs)
-           return self.new_field_from_numpy(
+           return Field.from_numpy(
                field.to_numpy() * self.scale_factor, template=field
            )
 

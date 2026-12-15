@@ -49,7 +49,7 @@ which fields the filter expects as inputs, and how to group them.
    When ``True``, fields are grouped using ``GroupByParamVertical``
    instead of the default ``GroupByParam``. This causes fields that
    share the same ``param`` name but differ in ``levelist`` to be
-   collected together into a single ``ekd.FieldList``, rather than
+   collected together into a single ``FieldList``, rather than
    being treated as separate fields. Use this when a transformation
    needs access to data across multiple vertical levels at once.
 
@@ -58,6 +58,7 @@ Example
 
 .. code:: python
 
+   from anemoi.transform import Field
    from anemoi.transform.filters.fields.matching import MatchingFieldsFilter, MatchingSpec
 
    class MyFilter(MatchingFieldsFilter):
@@ -74,13 +75,13 @@ Example
            self.return_inputs = return_inputs
            super().__init__()
 
-       def forward_transform(self, humidity: ekd.Field, temperature: ekd.Field):
+       def forward_transform(self, humidity: Field, temperature: Field):
            ...
-           yield self.new_field_from_numpy(result, template=humidity, param=self.relative_humidity)
+           yield Field.from_numpy(result, template=humidity, parameter={"variable": self.relative_humidity})
 
-       def backward_transform(self, relative_humidity: ekd.Field, temperature: ekd.Field):
+       def backward_transform(self, relative_humidity: Field, temperature: Field):
            ...
-           yield self.new_field_from_numpy(result, template=relative_humidity, param=self.humidity)
+           yield Field.from_numpy(result, template=relative_humidity, parameter={"variable": self.humidity})
 
 Validation
 ==========
@@ -109,7 +110,7 @@ raised immediately when the class is defined.
 Subclasses must implement ``forward_transform`` and may optionally
 implement ``backward_transform``. These methods receive fields as
 keyword arguments (matching the names in the ``MATCHING`` spec) and
-must **yield** one or more ``ekd.Field`` objects.
+must **yield** one or more ``Field`` objects.
 
 .. note::
 
@@ -127,9 +128,9 @@ should yield the transformed output fields.
 
 .. code:: python
 
-   def forward_transform(self, humidity: ekd.Field, temperature: ekd.Field) -> Iterator[ekd.Field]:
+   def forward_transform(self, humidity: Field, temperature: Field) -> Iterator[Field]:
        rh = compute_relative_humidity(humidity.to_numpy(), temperature.to_numpy())
-       yield self.new_field_from_numpy(rh, template=humidity, param=self.relative_humidity)
+       yield Field.from_numpy(rh, template=humidity, parameter={"variable": self.relative_humidity})
 
 Backward transform (optional)
 =============================
@@ -141,9 +142,9 @@ tuple in ``MatchingSpec``.
 
 .. code:: python
 
-   def backward_transform(self, relative_humidity: ekd.Field, temperature: ekd.Field) -> Iterator[ekd.Field]:
+   def backward_transform(self, relative_humidity: Field, temperature: Field) -> Iterator[Field]:
        q = compute_specific_humidity(relative_humidity.to_numpy(), temperature.to_numpy())
-       yield self.new_field_from_numpy(q, template=relative_humidity, param=self.humidity)
+       yield Field.from_numpy(q, template=relative_humidity, parameter={"variable": self.humidity})
 
 If a backward transform is not provided, calling ``backward`` raises
 ``NotImplementedError``.
@@ -151,18 +152,20 @@ If a backward transform is not provided, calling ``backward`` raises
 Helper methods
 ==============
 
-``MatchingFieldsFilter`` provides two helper methods for creating
-output fields:
+Output fields are created with the ``Field`` and ``FieldList`` classes
+of ``anemoi.transform``:
 
-``new_field_from_numpy(array, *, template, **kwargs)``
-   Creates a new ``ekd.Field`` from a NumPy array, copying metadata
-   from ``template``. Any additional keyword arguments (e.g.
-   ``param="r"``) override the corresponding metadata values. The new
+``Field.from_numpy(array, *, template, **metadata)``
+   Creates a new ``Field`` from a NumPy array, copying metadata from
+   ``template``. Additional keyword arguments override the corresponding
+   metadata, keyed by component path (e.g. ``parameter={"variable":
+   "r"}`` or ``**{"parameter.variable": "r"}``); legacy keys such as
+   ``param="r"`` are still accepted, with a deprecation warning. The new
    field takes its shape from the geography of ``template``, so the
    array must have as many values as ``template`` has points.
 
-``new_fieldlist_from_list(fields)``
-   Creates a new ``ekd.FieldList`` from a list of ``ekd.Field`` objects.
+``FieldList.from_fields(fields)``
+   Creates a new ``FieldList`` from a list of ``Field`` objects.
 
 *************************************
  How fields are grouped and matched
@@ -191,7 +194,7 @@ the framework:
 
 When ``vertical=True`` in the ``MatchingSpec``, fields sharing the same
 ``param`` but differing in ``levelist`` are collected into a single
-``ekd.FieldList`` and passed as one argument. This is useful for
+``FieldList`` and passed as one argument. This is useful for
 transformations that need the full vertical profile (e.g. computing
 pressure at a height level from model-level data).
 
@@ -233,10 +236,10 @@ setting controls whether input fields are also returned:
            self.return_inputs = return_inputs
            super().__init__()
 
-       def forward_transform(self, a: ekd.Field, b: ekd.Field):
+       def forward_transform(self, a: Field, b: Field):
            ...
 
-       def backward_transform(self, c: ekd.Field):
+       def backward_transform(self, c: Field):
            ...
 
 The corresponding YAML recipe can control this at runtime:

@@ -8,26 +8,43 @@
 # nor does it submit to any jurisdiction.
 
 
+import functools
 import logging
 from abc import abstractmethod
 from collections.abc import Callable
 from functools import singledispatchmethod
 from typing import Any
 
-import earthkit.data as ekd
 import numpy as np
 import pandas as pd
 
-from anemoi.transform.fields import FieldSelection, new_field_from_numpy, new_fieldlist_from_list
+from anemoi.transform.fields import EarthkitFieldList, Field, FieldList, FieldSelection, ensure_anemoi, ensure_earthkit
 from anemoi.transform.transform import Transform
 
 LOG = logging.getLogger(__name__)
 
 
+def _accept_earthkit(method: Callable) -> Callable:
+    """Deprecated: let a filter take a raw earthkit-data fieldlist, and give one back."""
+
+    @functools.wraps(method)
+    def wrapper(self: Any, data: Any, *args: Any, **kwargs: Any) -> Any:
+        if not isinstance(data, EarthkitFieldList):
+            return method(self, data, *args, **kwargs)
+        result = method(self, ensure_anemoi(data), *args, **kwargs)
+        return ensure_earthkit(result) if isinstance(result, FieldList) else result
+
+    return wrapper
+
+
 class Filter(Transform):
     """A filter transform that processes field data."""
 
-    pass
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for name in ("forward", "backward"):
+            if callable(cls.__dict__.get(name)):
+                setattr(cls, name, _accept_earthkit(cls.__dict__[name]))
 
 
 class DispatchingFilter(Transform):
@@ -59,8 +76,14 @@ class DispatchingFilter(Transform):
         return self.forward_fallback(data)
 
     @forward.register
-    def _(self, data: ekd.FieldList) -> ekd.FieldList:
+    def _(self, data: FieldList) -> FieldList:
         return self.forward_fields(data)
+
+    @forward.register
+    def _(self, data: EarthkitFieldList) -> EarthkitFieldList:
+        # Deprecated: raw earthkit-data fieldlists are accepted until callers use the wrappers.
+        result = self.forward_fields(ensure_anemoi(data))
+        return ensure_earthkit(result) if isinstance(result, FieldList) else result
 
     @forward.register
     def _(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -69,7 +92,7 @@ class DispatchingFilter(Transform):
     def forward_fallback(self, data: Any) -> Any:
         raise TypeError(f"No forward method for {type(data)}")
 
-    def forward_fields(self, data: ekd.FieldList) -> ekd.FieldList:
+    def forward_fields(self, data: FieldList) -> FieldList:
         return self.forward_fallback(data)
 
     def forward_tabular(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -80,8 +103,14 @@ class DispatchingFilter(Transform):
         return self.backward_fallback(data)
 
     @backward.register
-    def _(self, data: ekd.FieldList) -> ekd.FieldList:
+    def _(self, data: FieldList) -> FieldList:
         return self.backward_fields(data)
+
+    @backward.register
+    def _(self, data: EarthkitFieldList) -> EarthkitFieldList:
+        # Deprecated: raw earthkit-data fieldlists are accepted until callers use the wrappers.
+        result = self.backward_fields(ensure_anemoi(data))
+        return ensure_earthkit(result) if isinstance(result, FieldList) else result
 
     @backward.register
     def _(self, data: pd.DataFrame) -> pd.DataFrame:
@@ -93,7 +122,7 @@ class DispatchingFilter(Transform):
     def backward_tabular(self, data: pd.DataFrame) -> pd.DataFrame:
         return self.backward_fallback(data)
 
-    def backward_fields(self, data: ekd.FieldList) -> ekd.FieldList:
+    def backward_fields(self, data: FieldList) -> FieldList:
         return self.backward_fallback(data)
 
 
@@ -149,16 +178,17 @@ class SingleFieldFilter(Filter):
         return self.forward_select()
 
     @abstractmethod
-    def forward_transform(self, field: ekd.Field) -> ekd.Field:
+    def forward_transform(self, field: Field) -> Field:
         """Apply the transformation to a field. Must be implemented by subclasses."""
         pass
 
-    def backward_transform(self, field: ekd.Field) -> ekd.Field:
+    def backward_transform(self, field: Field) -> Field:
         """Apply the backward transformation to a field."""
         raise NotImplementedError("Field backward transform not implemented.")
 
-    def new_field_from_numpy(self, array: np.ndarray, *, template: ekd.Field, **metadata: dict) -> ekd.Field:
-        return new_field_from_numpy(array, template=template, **metadata)
+    def new_field_from_numpy(self, array: np.ndarray, *, template: Field, **metadata: Any) -> Field:
+        """Deprecated: use :meth:`anemoi.transform.Field.from_numpy`."""
+        return Field.from_numpy(array, template=template, **metadata)
 
     def _validate_inputs(self) -> None:
         if not self.required_inputs:
@@ -184,18 +214,18 @@ class SingleFieldFilter(Filter):
         return self._config[name]
 
     @staticmethod
-    def _map_transform(transform_function: Callable, fields: ekd.FieldList) -> ekd.FieldList:
+    def _map_transform(transform_function: Callable, fields: FieldList) -> FieldList:
         fieldlist = [transform_function(field) for field in fields]
-        return new_fieldlist_from_list([f for f in fieldlist if f is not None])
+        return FieldList.from_fields([f for f in fieldlist if f is not None])
 
-    def forward(self, data: ekd.FieldList) -> ekd.FieldList:
-        def transform(field: ekd.Field) -> ekd.Field:
+    def forward(self, data: FieldList) -> FieldList:
+        def transform(field: Field) -> Field:
             return self.forward_transform(field) if self._forward_selection.match(field) else field
 
         return self._map_transform(transform, data)
 
-    def backward(self, data: ekd.FieldList) -> ekd.FieldList:
-        def transform(field: ekd.Field) -> ekd.Field:
+    def backward(self, data: FieldList) -> FieldList:
+        def transform(field: Field) -> Field:
             return self.backward_transform(field) if self._backward_selection.match(field) else field
 
         return self._map_transform(transform, data)

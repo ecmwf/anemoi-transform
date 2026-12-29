@@ -7,13 +7,12 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 
-
 import logging
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from typing import Any
 
-import earthkit.data as ekd
+from anemoi.transform import FieldList
 
 LOG = logging.getLogger(__name__)
 
@@ -180,6 +179,6 @@ class GroupByParamVertical(GroupByParam):
         for key, group in self.groups.items():
             for param, value in group.items():
                 if isinstance(value, list):
-                    group[param] = ekd.create_fieldlist(value)
+                    group[param] = FieldList.from_fields(value)
 
         LOG.info(f"Params groups: {self.groups_params}")

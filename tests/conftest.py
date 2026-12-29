@@ -10,11 +10,11 @@
 
 from collections.abc import Callable
 
-import earthkit.data as ekd
 import numpy as np
 import pytest
 from anemoi.utils.testing import GetTestData
 
+from anemoi.transform import FieldList
 from anemoi.transform.source import Source
 from anemoi.transform.sources import source_registry
 
@@ -34,9 +34,9 @@ class TestingSource(Source):
 
 
 @pytest.fixture
-def fieldlist(get_test_data: GetTestData) -> ekd.FieldList:
+def fieldlist(get_test_data: GetTestData) -> FieldList:
     """Fixture to create a fieldlist for testing."""
-    return ekd.from_source("file", get_test_data("anemoi-filters/2t-sp.grib")).to_fieldlist()
+    return FieldList.from_source("file", get_test_data("anemoi-filters/2t-sp.grib"))
 
 
 @pytest.fixture
@@ -61,10 +61,10 @@ def test_source(get_test_data: GetTestData) -> Callable[[str | list[dict]], Sour
 
                 ds = _NumpyWrapper()
             else:
-                ds = ekd.from_source("file", path).to_fieldlist()
+                ds = FieldList.from_source("file", path)
         elif isinstance(dataset, list):
             dataset = [group_component_dict(spec) for spec in dataset]
-            ds = ekd.from_source("list-of-dicts", dataset).to_fieldlist()
+            ds = FieldList.from_dicts(dataset)
         else:
             raise ValueError("dataset must be a string or a list of dicts")
         return source_registry.create("testing", dataset=ds)
@@ -76,7 +76,7 @@ def test_source(get_test_data: GetTestData) -> Callable[[str | list[dict]], Sour
 def mars_test_source() -> Callable[[list[dict]], Source]:
     def _source(dataset: list[dict]) -> Source:
         dataset = [group_component_dict(spec) for spec in dataset]
-        ds = ekd.from_source("list-of-dicts", dataset).to_fieldlist()
+        ds = FieldList.from_dicts(dataset)
         return source_registry.create("testing", dataset=ds)
 
     return _source

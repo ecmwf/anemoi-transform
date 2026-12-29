@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from anemoi.utils.testing import skip_if_offline
 
+from anemoi.transform import Field
 from anemoi.transform.filter import SingleFieldFilter
 
 
@@ -111,7 +112,7 @@ def test_singlefieldfilter_only_forward_transform(source):
 
     class TestFilter(SingleFieldFilter):
         def forward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() + 1, template=field)
+            return Field.from_numpy(field.to_numpy() + 1, template=field)
 
     pipeline = source | TestFilter()
 
@@ -138,11 +139,11 @@ def test_singlefieldfilter_forward_and_backward_transform(source):
 
     class TestFilter(SingleFieldFilter):
         def forward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() + 3, template=field)
+            return Field.from_numpy(field.to_numpy() + 3, template=field)
 
         # deliberately not the inverse - expect difference of +1
         def backward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() - 2, template=field)
+            return Field.from_numpy(field.to_numpy() - 2, template=field)
 
     filter = TestFilter()
     pipeline = source | filter | filter.reversed()
@@ -157,10 +158,10 @@ def test_singlefieldfilter_simple_roundtrip(source):
 
     class TestFilter(SingleFieldFilter):
         def forward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() + 1, template=field)
+            return Field.from_numpy(field.to_numpy() + 1, template=field)
 
         def backward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() - 1, template=field)
+            return Field.from_numpy(field.to_numpy() - 1, template=field)
 
     filter = TestFilter()
     pipeline = source | filter | filter.reversed()
@@ -177,7 +178,7 @@ def test_singlefieldfilter_forward_select(source):
         required_inputs = ("temperature",)
 
         def forward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() + 1, template=field)
+            return Field.from_numpy(field.to_numpy() + 1, template=field)
 
         def forward_select(self):
             return {"parameter.variable": self.temperature}
@@ -208,7 +209,7 @@ def test_singlefieldfilter_backward_select(source):
             pass
 
         def backward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() - 1, template=field)
+            return Field.from_numpy(field.to_numpy() - 1, template=field)
 
         def backward_select(self):
             return {"parameter.variable": self.temperature}
@@ -239,7 +240,7 @@ def test_singlefieldfilter_backward_using_forward_select(source):
             pass
 
         def backward_transform(self, field):
-            return self.new_field_from_numpy(field.to_numpy() - 1, template=field)
+            return Field.from_numpy(field.to_numpy() - 1, template=field)
 
         def forward_select(self):
             return {"parameter.variable": self.temperature}
@@ -273,11 +274,11 @@ def test_singlefieldfilter_complex_roundtrip(source):
 
         def forward_transform(self, field):
             new_metadata = {"param": self.renamed_temperature}
-            return self.new_field_from_numpy(field.to_numpy() + 1, template=field, **new_metadata)
+            return Field.from_numpy(field.to_numpy() + 1, template=field, **new_metadata)
 
         def backward_transform(self, field):
             orig_metadata = {"param": self.temperature}
-            return self.new_field_from_numpy(field.to_numpy() - 1, template=field, **orig_metadata)
+            return Field.from_numpy(field.to_numpy() - 1, template=field, **orig_metadata)
 
     forward_filter = TestFilter(temperature="2t", renamed_temperature="2t_renamed")
     backward_filter = forward_filter.reversed(temperature="2t", renamed_temperature="2t_renamed")
